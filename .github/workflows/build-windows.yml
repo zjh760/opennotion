@@ -1,0 +1,55 @@
+name: build-windows
+
+# 在 Windows runner 上编安装包。本地 Linux 交叉编译 Tauri 不可行：
+# 需要 MSVC 工具链 + Windows SDK + NSIS，这些只能在 Windows 上装。
+#
+# 触发方式：推送 v 开头的 tag，或者在 Actions 页面手动点 Run workflow。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 核心单测
+        working-directory: .
+        run: cargo test --all-features
+
+      - name: 打包（NSIS 安装包）
+        run: pnpm tauri build --bundles nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opennotion-windows-${{ github.sha }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

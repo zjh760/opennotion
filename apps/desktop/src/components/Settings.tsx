@@ -25,6 +25,7 @@ interface Props {
   onSubmit: (token: string) => Promise<TokenResult>
   onClear: () => Promise<TokenResult>
   onRecheck: () => Promise<number>
+  onProbe: () => Promise<string[]>
   onSaveAi: (baseUrl: string, model: string, key: string) => Promise<AiConfigState>
   onClearAi: () => Promise<AiConfigState>
 }
@@ -79,6 +80,7 @@ export default function Settings({
   onSubmit,
   onClear,
   onRecheck,
+  onProbe,
   onSaveAi,
   onClearAi,
 }: Props) {
@@ -88,6 +90,8 @@ export default function Settings({
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<TokenResult | null>(null)
   const [checking, setChecking] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [probeLines, setProbeLines] = useState<string[] | null>(null)
 
   const [aiBase, setAiBase] = useState(ai?.baseUrl || 'https://api.openai.com/v1')
   const [aiModel, setAiModel] = useState(ai?.model || '')
@@ -115,6 +119,16 @@ export default function Settings({
     const n = await onRecheck()
     setResult({ ok: true, message: n > 0 ? `现在能读到 ${n} 个页面` : '还是 0 个页面' })
     setChecking(false)
+  }
+
+  const probe = async () => {
+    setProbing(true)
+    try {
+      setProbeLines(await onProbe())
+    } catch (e) {
+      setProbeLines([`诊断失败：${e instanceof Error ? e.message : String(e)}`])
+    }
+    setProbing(false)
   }
 
   const saveAi = async () => {
@@ -194,7 +208,7 @@ export default function Settings({
                     rel="noreferrer"
                     className="text-xs text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
                   >
-                    打开集成后台
+                    集成后台
                   </a>
                 </div>
               </div>
@@ -255,7 +269,18 @@ export default function Settings({
                   断开
                 </Button>
               )}
+              {auth.configured && (
+                <Button size="sm" variant="ghost" onClick={probe} disabled={probing}>
+                  {probing ? '诊断中…' : '诊断'}
+                </Button>
+              )}
             </div>
+
+            {probeLines && (
+              <pre className="max-h-56 overflow-auto rounded-lg bg-muted/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+                {probeLines.join('\n')}
+              </pre>
+            )}
           </TabsContent>
 
           {/* ---------- AI ---------- */}

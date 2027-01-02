@@ -62,4 +62,8 @@ export class TauriBridge implements Bridge {
   async aiPropose(prompt: string, targetText: string): Promise<AiReply> {
     return invoke<AiReply>('ai_propose', { prompt, targetText })
   }
+
+  async probe(): Promise<string[]> {
+    return invoke<string[]>('notion_probe')
+  }
 }

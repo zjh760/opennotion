@@ -380,6 +380,122 @@ async fn ai_propose(
     extract_reply(content)
 }
 
+/// 诊断：绕开我们自己的封装，直接问 Notion 这个 token 到底能看见什么。
+///
+/// 「连上了但 0 个页面」有几种可能，猜没有意义：
+/// token 不是被连接的那个集成的、页面在别的工作区、或者权限根本没生效。
+/// 这里把原始回应的要点摊开，让结论自己浮出来。
+#[tauri::command]
+async fn notion_probe(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let token = state
+        .tokens
+        .load()
+        .ok()
+        .flatten()
+        .ok_or("还没有保存 token")?;
+
+    let client = reqwest::Client::new();
+    let mut out: Vec<String> = Vec::new();
+
+    // ---- 身份 ----
+    match client
+        .get("https://api.notion.com/v1/users/me")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Notion-Version", "2022-06-28")
+        .send()
+        .await
+    {
+        Ok(r) => {
+            let status = r.status();
+            let body: serde_json::Value = r.json().await.unwrap_or(serde_json::Value::Null);
+            if status.is_success() {
+                out.push(format!(
+                    "身份：{} · 工作区：{}",
+                    body["name"].as_str().unwrap_or("?"),
+                    body["bot"]["workspace_name"].as_str().unwrap_or("?")
+                ));
+                out.push(format!(
+                    "集成 ID：{}",
+                    body["id"].as_str().unwrap_or("?")
+                ));
+            } else {
+                out.push(format!(
+                    "/users/me 失败 {}：{}",
+                    status.as_u16(),
+                    body["message"].as_str().unwrap_or("")
+                ));
+                return Ok(out);
+            }
+        }
+        Err(e) => {
+            out.push(format!("/users/me 网络错误：{}", e));
+            return Ok(out);
+        }
+    }
+
+    // ---- 不加过滤的搜索：能看见任何东西吗 ----
+    let search = client
+        .post("https://api.notion.com/v1/search")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Notion-Version", "2022-06-28")
+        .json(&serde_json::json!({ "page_size": 100 }))
+        .send()
+        .await;
+
+    match search {
+        Ok(r) => {
+            let status = r.status();
+            let body: serde_json::Value = r.json().await.unwrap_or(serde_json::Value::Null);
+            if !status.is_success() {
+                out.push(format!(
+                    "/search 失败 {}：{}",
+                    status.as_u16(),
+                    body["message"].as_str().unwrap_or("")
+                ));
+                return Ok(out);
+            }
+
+            let results = body["results"].as_array().cloned().unwrap_or_default();
+            let pages = results
+                .iter()
+                .filter(|v| v["object"].as_str() == Some("page"))
+                .count();
+            let dbs = results
+                .iter()
+                .filter(|v| v["object"].as_str() == Some("database"))
+                .count();
+
+            out.push(format!(
+                "搜索（不过滤）：共 {} 个对象 · 页面 {} · 数据库 {} · 还有更多：{}",
+                results.len(),
+                pages,
+                dbs,
+                body["has_more"].as_bool().unwrap_or(false)
+            ));
+
+            for v in results.iter().take(5) {
+                out.push(format!(
+                    "  · {} {}",
+                    v["object"].as_str().unwrap_or("?"),
+                    v["url"].as_str().unwrap_or(v["id"].as_str().unwrap_or("?"))
+                ));
+            }
+
+            out.push(String::new());
+            out.push(if results.is_empty() {
+                "结论：Notion 认为这个 token 看不到任何对象。问题在 Notion 侧 —— 要么页面没连到这个集成，要么这条 token 属于另一个集成。".to_string()
+            } else if pages == 0 {
+                "结论：能看见对象但没有页面，可能只连接了数据库。".to_string()
+            } else {
+                format!("结论：Notion 侧能看到 {} 个页面，问题应该出在本地读取。", pages)
+            });
+        }
+        Err(e) => out.push(format!("/search 网络错误：{}", e)),
+    }
+
+    Ok(out)
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(build_state())
@@ -396,7 +512,8 @@ fn main() {
             ai_state,
             set_ai_config,
             clear_ai_config,
-            ai_propose
+            ai_propose,
+            notion_probe
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");

@@ -402,6 +402,7 @@ export default function App() {
             onSubmit={setToken}
             onClear={clearToken}
             onRecheck={recheck}
+            onProbe={() => bridge.probe()}
             onSaveAi={async (baseUrl, model, key) => {
               const state = await bridge.setAiConfig(baseUrl, model, key)
               setAiConfig(state)

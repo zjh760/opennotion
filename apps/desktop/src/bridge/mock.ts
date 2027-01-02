@@ -299,4 +299,8 @@ export class MockBridge implements Bridge {
   async aiPropose(): Promise<AiReply> {
     throw new Error('浏览器预览模式无法调用 AI 接口')
   }
+
+  async probe(): Promise<string[]> {
+    return ['浏览器预览模式没有真实连接，无法诊断']
+  }
 }

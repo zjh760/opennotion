@@ -50,6 +50,8 @@ export interface Bridge {
   setAiConfig(baseUrl: string, model: string, key: string): Promise<AiConfigState>
   clearAiConfig(): Promise<AiConfigState>
   aiPropose(prompt: string, targetText: string): Promise<AiReply>
+  /** 绕开封装直接问 Notion 这个 token 能看见什么 */
+  probe(): Promise<string[]>
   reset?(): Promise<void>
 }
 

@@ -1,3 +1,4 @@
+import type { AuthState } from '../bridge'
 import type { PageMeta } from '../types'
 
 export type Mode = 'classic' | 'ai'
@@ -13,6 +14,8 @@ interface Props {
   onToggleSidebar: () => void
   aiOpen: boolean
   onToggleAi: () => void
+  auth: AuthState | null
+  onOpenSettings: () => void
 }
 
 export default function TopBar({
@@ -25,7 +28,11 @@ export default function TopBar({
   onToggleSidebar,
   aiOpen,
   onToggleAi,
+  auth,
+  onOpenSettings,
 }: Props) {
+  const connected = auth?.configured ?? false
+
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -43,6 +50,14 @@ export default function TopBar({
       </div>
 
       <div className="topbar-right">
+        <button
+          className={`iconbtn ${connected ? 'on' : ''}`}
+          onClick={onOpenSettings}
+          title={connected ? `已连接 ${auth?.workspace ?? ''}` : '连接 Notion'}
+        >
+          {connected ? `● ${auth?.workspace ?? '已连接'}` : '连接 Notion'}
+        </button>
+
         <span
           className="sync"
           data-state={pending > 0 ? 'pending' : recent > 0 ? 'done' : 'idle'}

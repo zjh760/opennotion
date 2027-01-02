@@ -11,7 +11,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-notion-core = { path = "../../../crates/notion-core" }
+notion-core = { path = "../../../crates/notion-core", features = ["rest"] }
+notion-auth = { path = "../../../crates/notion-auth" }
 
 # 作为独立 workspace，避免和仓库根 workspace 的成员/特性互相影响
 [workspace]

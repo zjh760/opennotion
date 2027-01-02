@@ -116,7 +116,13 @@ fn flatten_into(
     out: &mut Vec<Block>,
 ) {
     for seed in seeds {
-        let new_id = format!("blk_{}", seq.fetch_add(1, Ordering::Relaxed));
+        // 沿用调用方给的 local_id。真 API 会分配新 id，那时由 outbox 回写映射；
+        // 在本地适配器里保持 id 稳定，客户端后续编辑才能对得上。
+        let new_id = if seed.local_id.is_empty() {
+            format!("blk_{}", seq.fetch_add(1, Ordering::Relaxed))
+        } else {
+            seed.local_id.clone()
+        };
         out.push(Block {
             id: new_id.clone(),
             page_id: page_id.to_string(),

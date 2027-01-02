@@ -1,3 +1,4 @@
+import type { AuthState } from '../bridge'
 import type { PageMeta, User } from '../types'
 
 interface Props {
@@ -5,9 +6,11 @@ interface Props {
   currentId?: string
   user?: User
   bridgeKind: 'tauri' | 'mock'
+  auth: AuthState | null
   onSelect: (id: string) => void
   onReset: () => void
   onOpenPalette: () => void
+  onOpenSettings: () => void
 }
 
 export default function Sidebar({
@@ -15,15 +18,23 @@ export default function Sidebar({
   currentId,
   user,
   bridgeKind,
+  auth,
   onSelect,
   onReset,
   onOpenPalette,
+  onOpenSettings,
 }: Props) {
   return (
     <aside className="sidebar">
       <div className="ws">
-        <div className="ws-avatar">{user?.workspace?.slice(0, 1).toUpperCase() ?? 'O'}</div>
-        <div className="ws-name">{user?.workspace ?? '本地工作区'}</div>
+        <div className="ws-avatar">
+          {(auth?.workspace ?? user?.workspace ?? 'O').slice(0, 1).toUpperCase()}
+        </div>
+        <div className="ws-name">
+          {auth?.configured
+            ? auth.workspace ?? '已连接'
+            : user?.workspace ?? '本地演示'}
+        </div>
       </div>
 
       <div className="page-list">
@@ -37,12 +48,25 @@ export default function Sidebar({
             <span className="page-title">{p.title || '无标题'}</span>
           </button>
         ))}
+        {pages.length === 0 && (
+          <div className="page-empty">
+            没有可见页面
+            <br />
+            <button className="linkbtn" onClick={onOpenSettings}>
+              检查连接
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="sidebar-foot">
         <div>
           <span className={`badge ${bridgeKind === 'tauri' ? 'accent' : ''}`}>
-            {bridgeKind === 'tauri' ? 'tauri · rust core' : 'browser mock'}
+            {bridgeKind === 'tauri'
+              ? auth?.configured
+                ? 'rest api'
+                : 'tauri · mock'
+              : 'browser mock'}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>

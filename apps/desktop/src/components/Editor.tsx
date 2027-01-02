@@ -1,86 +1,116 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { BlockNoteView } from '@blocknote/mantine'
+import { useCreateBlockNote } from '@blocknote/react'
+import { useEffect, useRef } from 'react'
 
-import type { Block, BlockKind, PageMeta } from '../types'
-import { blockText, nextKind } from '../lib/blocks'
-import { flattenWithNumbers, type RenderItem } from '../lib/tree'
-import { matchShortcut } from '../lib/shortcuts'
+import '@blocknote/core/fonts/inter.css'
+import '@blocknote/mantine/style.css'
+
+import { diffToIntents, fromNoteBlocks, toNoteBlocks } from '../lib/blocknote-map'
+import type { Block, Intent, PageMeta } from '../types'
 
 interface Props {
   page: PageMeta
   blocks: Block[]
-  focusIndex: number | null
-  onFocusHandled: () => void
+  /** 外部重新拉取数据后 +1，编辑器据此重建文档 */
+  syncToken: number
+  onIntents: (intents: Intent[]) => void
   onRename: (title: string) => void
-  onPatch: (id: string, text: string) => void
-  onInsertAfter: (id: string | null, kind: BlockKind, text: string) => void
-  onDelete: (id: string) => void
-  onToggle: (id: string, checked: boolean) => void
-  onConvert: (id: string, kind: BlockKind, text: string) => void
-  onSelect: (block: Block) => void
-  selectedId: string | null
+  onCursor: (blockId: string, text: string) => void
 }
 
-const PLACEHOLDER: Record<string, string> = {
-  paragraph: '输入内容，或按 / 前先试试 Markdown 快捷键',
-  heading_1: '标题 1',
-  heading_2: '标题 2',
-  heading_3: '标题 3',
-  bulleted_list_item: '列表项',
-  numbered_list_item: '列表项',
-  to_do: '待办',
-  quote: '引用',
-  code: '代码',
-  callout: '标注',
-}
+/** 编辑停止多久之后把差异编译成意图发出去 */
+const COMMIT_DELAY = 700
 
-export default function Editor(props: Props) {
-  const { blocks, focusIndex, onFocusHandled } = props
-  const rootRef = useRef<HTMLDivElement>(null)
+export default function Editor({
+  page,
+  blocks,
+  syncToken,
+  onIntents,
+  onRename,
+  onCursor,
+}: Props) {
+  const editor = useCreateBlockNote({
+    initialContent: toNoteBlocks(blocks) as never,
+  })
+
+  // 上一次和服务端对齐的状态，diff 的基准
+  const known = useRef<Block[]>(blocks)
+  const commitTimer = useRef<number | null>(null)
+  const cursorTimer = useRef<number | null>(null)
+
+  // 切页面或外部重新同步时重建文档。
+  // 自己的编辑不回灌，否则光标会被不断重置。
+  useEffect(() => {
+    known.current = blocks
+    editor.replaceBlocks(editor.document, toNoteBlocks(blocks) as never)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page.id, syncToken])
 
   useEffect(() => {
-    if (focusIndex === null) return
-    const el = rootRef.current?.querySelector<HTMLElement>(
-      `[data-idx="${focusIndex}"] [contenteditable]`,
-    )
-    if (el) {
-      el.focus()
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      range.collapse(false)
-      const sel = window.getSelection()
-      sel?.removeAllRanges()
-      sel?.addRange(range)
+    return () => {
+      if (commitTimer.current !== null) window.clearTimeout(commitTimer.current)
+      if (cursorTimer.current !== null) window.clearTimeout(cursorTimer.current)
     }
-    onFocusHandled()
-  }, [focusIndex, blocks, onFocusHandled])
+  }, [])
 
-  const items = flattenWithNumbers(blocks)
+  const handleChange = () => {
+    // 光标位置单独一个更短的防抖，AI 要用它当作用对象
+    if (cursorTimer.current !== null) window.clearTimeout(cursorTimer.current)
+    cursorTimer.current = window.setTimeout(() => {
+      try {
+        const pos = (editor as unknown as {
+          getTextCursorPosition: () => { block: Record<string, unknown> }
+        }).getTextCursorPosition()
+        if (pos?.block) {
+          const b = pos.block as { id: string; content?: unknown[] }
+          onCursor(b.id, textOfInline(b.content))
+        }
+      } catch {
+        // 光标不在编辑器里时忽略
+      }
+    }, 250)
+
+    if (commitTimer.current !== null) window.clearTimeout(commitTimer.current)
+    commitTimer.current = window.setTimeout(() => {
+      const next = fromNoteBlocks(editor.document as never)
+      const intents = diffToIntents(known.current, next, page.id)
+      if (intents.length === 0) return
+      known.current = next
+      onIntents(intents)
+    }, COMMIT_DELAY)
+  }
 
   return (
     <div className="main">
       <div className="doc">
-        <TitleEditor page={props.page} onRename={props.onRename} />
+        <TitleEditor page={page} onRename={onRename} />
         <div className="doc-meta">
-          <span className="badge">{blocks.length} 个块</span>
+          <span className="badge">Notion 块</span>
           <span>·</span>
-          <span>编辑会先进本地意图队列，再攒批写回</span>
+          <span>编辑会先算成意图，再攒批写回</span>
         </div>
 
-        <div className="blocks" ref={rootRef}>
-          {items.map((item) => (
-            <BlockRow key={item.block.id} item={item} {...props} />
-          ))}
+        <div className="bn-host">
+          <BlockNoteView editor={editor} theme="light" onChange={handleChange} />
         </div>
 
         <div className="hint">
-          行首输入 <span className="kbd">#</span> <span className="kbd">##</span>{' '}
-          <span className="kbd">-</span> <span className="kbd">1.</span>{' '}
-          <span className="kbd">[]</span> <span className="kbd">&gt;</span> 后敲空格；
-          <span className="kbd">```</span> 切代码块。
+          输入 <span className="kbd">/</span> 唤出块类型菜单，<span className="kbd">#</span>{' '}
+          后空格变标题，拖动左侧手柄可排序。
         </div>
       </div>
     </div>
   )
+}
+
+function textOfInline(content: unknown[] | undefined): string {
+  if (!content) return ''
+  return content
+    .map((c) => {
+      const item = c as { type?: string; text?: string }
+      return item.type === 'text' ? item.text ?? '' : ''
+    })
+    .join('')
 }
 
 function TitleEditor({ page, onRename }: { page: PageMeta; onRename: (t: string) => void }) {
@@ -106,137 +136,5 @@ function TitleEditor({ page, onRename }: { page: PageMeta; onRename: (t: string)
         }
       }}
     />
-  )
-}
-
-function BlockRow({
-  item,
-  onPatch,
-  onInsertAfter,
-  onDelete,
-  onToggle,
-  onConvert,
-  onSelect,
-}: Props & { item: RenderItem }) {
-  const { block, depth, index, orderNo } = item
-  const ref = useRef<HTMLDivElement>(null)
-  const text = blockText(block)
-
-  // 只在外部数据变化时回写 DOM，避免打字过程中光标被重置
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    if (el.textContent !== text) el.textContent = text
-  }, [text, block.id])
-
-  const kind = block.kind.type
-  const editable = !block.readonly && kind !== 'divider' && kind !== 'unknown'
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const current = ref.current?.textContent ?? ''
-
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      onInsertAfter(block.id, nextKind(block.kind), '')
-      return
-    }
-
-    if (e.key === 'Backspace' && current === '') {
-      e.preventDefault()
-      if (block.kind.type !== 'paragraph') {
-        onConvert(block.id, { type: 'paragraph' }, '')
-      } else {
-        onDelete(block.id)
-      }
-      return
-    }
-
-    if (e.key === ' ') {
-      const hit = matchShortcut(`${current} `)
-      if (hit) {
-        e.preventDefault()
-        onConvert(block.id, hit.kind, hit.keep)
-      }
-      return
-    }
-
-    if (e.key === '`' && `${current}\`` === '```') {
-      e.preventDefault()
-      onConvert(block.id, { type: 'code', language: 'plain text' }, '')
-    }
-  }
-
-  const prefix = (() => {
-    if (block.kind.type === 'bulleted_list_item') return '•'
-    if (block.kind.type === 'numbered_list_item') return `${orderNo}.`
-    return null
-  })()
-
-  if (kind === 'divider') {
-    return (
-      <div className="block" data-kind="divider" data-idx={index}>
-        <hr />
-      </div>
-    )
-  }
-
-  if (kind === 'unknown') {
-    return (
-      <div className="block readonly" data-kind="unknown" data-idx={index}>
-        <div className="block-content">
-          [未支持的块：{block.kind.type === 'unknown' ? block.kind.raw_type : ''}] {text}
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="block"
-      data-kind={kind}
-      data-idx={index}
-      style={{ marginLeft: depth * 22 }}
-    >
-      <div className="block-gutter">
-        <button
-          className="gutter-btn"
-          title="在下方插入"
-          onClick={() => onInsertAfter(block.id, { type: 'paragraph' }, '')}
-        >
-          +
-        </button>
-      </div>
-
-      {block.kind.type === 'to_do' ? (
-        <label className="block-check">
-          <input
-            type="checkbox"
-            checked={block.kind.checked}
-            onChange={(e) => onToggle(block.id, e.target.checked)}
-          />
-        </label>
-      ) : kind === 'callout' ? (
-        <span className="callout-emoji">
-          {block.kind.type === 'callout' ? block.kind.emoji : '💡'}
-        </span>
-      ) : (
-        prefix && <span className="block-prefix">{prefix}</span>
-      )}
-
-      <div
-        ref={ref}
-        className={`block-content ${
-          block.kind.type === 'to_do' && block.kind.checked ? 'done' : ''
-        }`}
-        contentEditable={editable}
-        suppressContentEditableWarning
-        spellCheck={false}
-        data-placeholder={PLACEHOLDER[kind] ?? ''}
-        style={editable ? undefined : { cursor: 'default' }}
-        onFocus={() => onSelect(block)}
-        onInput={(e) => onPatch(block.id, e.currentTarget.textContent ?? '')}
-        onKeyDown={handleKeyDown}
-      />
-    </div>
   )
 }

@@ -1,5 +1,5 @@
-import type { Block, Intent } from '../types'
-import { blockText, textRich } from './blocks'
+import type { Intent } from '../types'
+import { textRich } from './blocks'
 import { newId } from './id'
 
 export interface Proposal {
@@ -30,7 +30,7 @@ function expand(text: string): string {
  */
 export function propose(
   prompt: string,
-  ctx: { pageTitle: string; target: Block | null },
+  ctx: { pageTitle: string; target: { id: string; text: string } | null },
 ): AiResult {
   const p = prompt.trim()
   const target = ctx.target
@@ -50,7 +50,7 @@ export function propose(
     }
   }
 
-  const before = blockText(target)
+  const before = target.text
 
   if (/(改短|精简|简短|短一点)/.test(p)) {
     const shorter = shorten(before)

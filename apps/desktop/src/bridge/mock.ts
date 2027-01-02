@@ -1,6 +1,6 @@
 import demo from '@fixtures/demo.json'
 
-import type { Bridge } from './index'
+import type { AuthState, Bridge, TokenResult } from './index'
 import type {
   Block,
   BlockSeed,
@@ -138,7 +138,9 @@ export class MockBridge implements Bridge {
         const add = (seeds: BlockSeed[], parent: string | null) => {
           for (const s of seeds) {
             const node: Block = {
-              id: `blk_${this.nextId()}`,
+              // 沿用本地 id：客户端后续的编辑都以它为准。
+              // 真 API 会分配新 id，那时的映射由 outbox 负责回写（见 DESIGN.md §6.4）
+              id: s.local_id,
               page_id: pageId,
               parent_id: parent,
               kind: s.kind,
@@ -250,6 +252,28 @@ export class MockBridge implements Bridge {
 
   async me(): Promise<User> {
     return { id: 'user_demo', name: '本地演示', workspace: 'opennotion demo' }
+  }
+
+  async authState(): Promise<AuthState> {
+    return {
+      configured: false,
+      source: 'mock',
+      workspace: 'opennotion demo',
+      account: '本地演示',
+    }
+  }
+
+  /** 浏览器里没有 Rust 侧，也就没有能发起请求的地方，只能直说 */
+  async setToken(): Promise<TokenResult> {
+    return {
+      ok: false,
+      message:
+        '浏览器调试模式连不了真实 API。请在桌面壳里运行（pnpm tauri dev），再在同一个地方粘贴 token。',
+    }
+  }
+
+  async clearToken(): Promise<TokenResult> {
+    return { ok: true, message: '当前已经是本地演示数据' }
   }
 
   async reset(): Promise<void> {

@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { createBridge } from './bridge'
+import { createBridge, type AuthState } from './bridge'
 import { AiChat, AiPanel, type AiMessage } from './components/Ai'
 import CommandPalette from './components/CommandPalette'
 import Editor from './components/Editor'
+import Settings from './components/Settings'
 import Sidebar from './components/Sidebar'
 import TopBar, { type Mode } from './components/TopBar'
 import { propose } from './lib/ai'
-import { blockText, makeSeed, textRich } from './lib/blocks'
 import { newId } from './lib/id'
-import {
-  findBlock,
-  findParentId,
-  flattenWithNumbers,
-  mapTree,
-  subtreeSize,
-} from './lib/tree'
-import type { Block, BlockKind, Intent, PageMeta, User } from './types'
+import type { Block, Intent, PageMeta, User } from './types'
 
 export default function App() {
   const bridge = useMemo(() => createBridge(), [])
@@ -31,28 +24,37 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [aiOpen, setAiOpen] = useState(true)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
+  const [auth, setAuth] = useState<AuthState | null>(null)
   const [pending, setPending] = useState(0)
   const [recent, setRecent] = useState(0)
-  const [focusIndex, setFocusIndex] = useState<number | null>(null)
-  const [selected, setSelected] = useState<Block | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // 每次从桥里重新拉过数据就 +1，编辑器据此重建文档
+  const [syncToken, setSyncToken] = useState(0)
+  const [cursor, setCursor] = useState<{ id: string; text: string } | null>(null)
 
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([])
   const [aiBusy, setAiBusy] = useState(false)
 
-  const blocksRef = useRef<Block[]>([])
-  useEffect(() => {
-    blocksRef.current = blocks
-  }, [blocks])
+  const recentTimer = useRef<number | null>(null)
 
-  // ---------- 首屏 ----------
+  const flash = useCallback((n: number) => {
+    setRecent(n)
+    if (recentTimer.current !== null) window.clearTimeout(recentTimer.current)
+    recentTimer.current = window.setTimeout(() => setRecent(0), 1800)
+  }, [])
+
+  // ---------- 启动 ----------
 
   useEffect(() => {
     void (async () => {
-      const [initialPages, me] = await Promise.all([bridge.listPages(), bridge.me()])
-      setPages(initialPages)
-      setUser(me)
-      if (initialPages[0]) setPageId(initialPages[0].id)
+      setAuth(await bridge.authState())
+      const ps = await bridge.listPages()
+      setPages(ps)
+      setUser(await bridge.me().catch(() => null))
+      if (ps[0]) setPageId(ps[0].id)
     })()
   }, [bridge])
 
@@ -60,11 +62,14 @@ export default function App() {
     if (!pageId) return
     let alive = true
     void (async () => {
-      const content = await bridge.getPage(pageId)
-      if (!alive) return
-      setPage(content.page)
-      setBlocks(content.blocks)
-      setSelected(null)
+      try {
+        const content = await bridge.getPage(pageId)
+        if (!alive) return
+        setPage(content.page)
+        setBlocks(content.blocks)
+      } catch (e) {
+        setError(String(e))
+      }
     })()
     return () => {
       alive = false
@@ -76,131 +81,27 @@ export default function App() {
     const content = await bridge.getPage(pageId)
     setPage(content.page)
     setBlocks(content.blocks)
-    setSelected((prev) => (prev ? findBlock(content.blocks, prev.id) : null))
+    setSyncToken((t) => t + 1)
   }, [bridge, pageId])
 
-  // ---------- 意图队列 ----------
+  // ---------- 意图 ----------
 
-  const pendingRef = useRef(new Map<string, string>())
-  const timerRef = useRef<number | null>(null)
-  const recentTimerRef = useRef<number | null>(null)
-
-  const flashRecent = useCallback((n: number) => {
-    setRecent(n)
-    if (recentTimerRef.current !== null) window.clearTimeout(recentTimerRef.current)
-    recentTimerRef.current = window.setTimeout(() => setRecent(0), 1800)
-  }, [])
-
-  const flush = useCallback(async () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    const entries = Array.from(pendingRef.current.entries())
-    if (entries.length === 0) return
-    pendingRef.current.clear()
-    setPending(0)
-
-    // 同一个块的多次编辑合并成一次 update_block —— 这就是编译器那一步的前置
-    const intents: Intent[] = entries.map(([id, text]) => ({
-      op: 'update_block',
-      id,
-      patch: { text: textRich(text) },
-    }))
-    await bridge.applyIntents(intents)
-    flashRecent(intents.length)
-  }, [bridge, flashRecent])
-
-  const patchText = useCallback(
-    (id: string, text: string) => {
-      setBlocks((prev) => mapTree(prev, id, (b) => ({ ...b, text: textRich(text) })))
-      pendingRef.current.set(id, text)
-      setPending(pendingRef.current.size)
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      timerRef.current = window.setTimeout(() => {
-        void flush()
-      }, 900)
-    },
-    [flush],
-  )
-
-  // ---------- 结构操作 ----------
-
-  const insertAfter = useCallback(
-    async (targetId: string | null, kind: BlockKind, text: string) => {
-      if (!pageId) return
-      await flush()
-      const current = blocksRef.current
-      const flat = flattenWithNumbers(current)
-      const parent = targetId ? findParentId(current, targetId) ?? pageId : pageId
-
-      let at = flat.length
-      if (targetId) {
-        const idx = flat.findIndex((i) => i.block.id === targetId)
-        if (idx >= 0) at = idx + subtreeSize(flat, idx)
+  const applyIntents = useCallback(
+    async (intents: Intent[]) => {
+      if (intents.length === 0) return
+      setPending((p) => p + intents.length)
+      try {
+        await bridge.applyIntents(intents)
+        flash(intents.length)
+      } catch (e) {
+        setError(
+          `同步失败：${e instanceof Error ? e.message : String(e)}。改动只在本地，刷新会丢。`,
+        )
+      } finally {
+        setPending((p) => Math.max(0, p - intents.length))
       }
-
-      await bridge.applyIntents([
-        {
-          op: 'insert_blocks',
-          parent,
-          after: targetId,
-          blocks: [makeSeed(kind, text)],
-        },
-      ])
-      setFocusIndex(at)
-      await reload()
     },
-    [bridge, flush, pageId, reload],
-  )
-
-  const deleteBlock = useCallback(
-    async (id: string) => {
-      if (!pageId) return
-      const flat = flattenWithNumbers(blocksRef.current)
-      if (flat.length <= 1) return
-      await flush()
-      const idx = flat.findIndex((i) => i.block.id === id)
-      await bridge.applyIntents([{ op: 'delete_blocks', ids: [id] }])
-      setFocusIndex(Math.max(0, idx - 1))
-      await reload()
-    },
-    [bridge, flush, pageId, reload],
-  )
-
-  const toggleTodo = useCallback(
-    async (id: string, checked: boolean) => {
-      setBlocks((prev) =>
-        mapTree(prev, id, (b) =>
-          b.kind.type === 'to_do' ? { ...b, kind: { type: 'to_do', checked } } : b,
-        ),
-      )
-      await bridge.applyIntents([{ op: 'update_block', id, patch: { checked } }])
-    },
-    [bridge],
-  )
-
-  const convertBlock = useCallback(
-    async (id: string, kind: BlockKind, text: string) => {
-      if (!pageId) return
-      await flush()
-      const current = blocksRef.current
-      const flat = flattenWithNumbers(current)
-      const idx = flat.findIndex((i) => i.block.id === id)
-      if (idx < 0) return
-      const parent = findParentId(current, id) ?? pageId
-      const size = subtreeSize(flat, idx)
-
-      // 公开 API 改不了块类型，只能「插入新块 + 删掉旧块」。
-      // 副作用是块会拿到新 ID，所以焦点要按位置恢复。
-      await bridge.applyIntents([
-        { op: 'insert_blocks', parent, after: id, blocks: [makeSeed(kind, text)] },
-        { op: 'delete_blocks', ids: [id] },
-      ])
-      setFocusIndex(idx + size - 1)
-      await reload()
-    },
-    [bridge, flush, pageId, reload],
+    [bridge, flash],
   )
 
   const renamePage = useCallback(
@@ -208,18 +109,15 @@ export default function App() {
       if (!pageId) return
       setPage((p) => (p ? { ...p, title } : p))
       setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title } : p)))
-      await bridge.applyIntents([{ op: 'update_page_title', page: pageId, title }])
+      await applyIntents([{ op: 'update_page_title', page: pageId, title }])
     },
-    [bridge, pageId],
+    [applyIntents, pageId],
   )
 
-  const selectPage = useCallback(
-    async (id: string) => {
-      await flush()
-      setPageId(id)
-    },
-    [flush],
-  )
+  const selectPage = useCallback((id: string) => {
+    setPageId(id)
+    setCursor(null)
+  }, [])
 
   const resetDemo = useCallback(async () => {
     await bridge.reset?.()
@@ -228,51 +126,69 @@ export default function App() {
     if (ps[0]) setPageId(ps[0].id)
   }, [bridge])
 
+  // ---------- 认证 ----------
+
+  const setToken = useCallback(
+    async (token: string) => {
+      const result = await bridge.setToken(token)
+      if (result.ok) {
+        setAuth(await bridge.authState())
+        const ps = await bridge.listPages()
+        setPages(ps)
+        setPageId(ps[0]?.id ?? null)
+        setPage(null)
+        setBlocks([])
+      }
+      return result
+    },
+    [bridge],
+  )
+
+  const clearToken = useCallback(async () => {
+    const result = await bridge.clearToken()
+    setAuth(await bridge.authState())
+    const ps = await bridge.listPages()
+    setPages(ps)
+    setPageId(ps[0]?.id ?? null)
+    return result
+  }, [bridge])
+
   // ---------- AI ----------
 
   const sendAi = useCallback(
     async (text: string) => {
       if (!page) return
-      const userMessage: AiMessage = {
-        id: newId(),
-        role: 'user',
-        text,
-      }
-      setAiMessages((prev) => [...prev, userMessage])
+      setAiMessages((prev) => [
+        ...prev,
+        { id: newId(), role: 'user', text },
+      ])
       setAiBusy(true)
 
-      const target = findBlock(blocksRef.current, selected?.id ?? '')
-      const result = propose(text, { pageTitle: page.title, target })
+      const result = propose(text, { pageTitle: page.title, target: cursor })
 
       window.setTimeout(() => {
         setAiBusy(false)
         setAiMessages((prev) => [
           ...prev,
           result.kind === 'proposal'
-            ? {
-                id: newId(),
-                role: 'bot',
-                text: '',
-                proposal: result.proposal,
-              }
+            ? { id: newId(), role: 'bot', text: '', proposal: result.proposal }
             : { id: newId(), role: 'bot', text: result.text },
         ])
-      }, 260)
+      }, 240)
     },
-    [page, selected],
+    [cursor, page],
   )
 
   const applyProposal = useCallback(
     async (message: AiMessage) => {
       if (!message.proposal) return
-      await flush()
-      await bridge.applyIntents([message.proposal.intent])
+      await applyIntents([message.proposal.intent])
       setAiMessages((prev) =>
         prev.map((m) => (m.id === message.id ? { ...m, applied: true } : m)),
       )
       await reload()
     },
-    [bridge, flush, reload],
+    [applyIntents, reload],
   )
 
   const dismissProposal = useCallback((id: string) => {
@@ -287,13 +203,16 @@ export default function App() {
         e.preventDefault()
         setPaletteOpen((v) => !v)
       }
-      if (e.key === 'Escape') setPaletteOpen(false)
+      if (e.key === 'Escape') {
+        setPaletteOpen(false)
+        setSettingsOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const targetLabel = selected ? blockText(selected).slice(0, 36) || '空块' : null
+  const targetLabel = cursor?.text.slice(0, 36) || (cursor ? '空块' : null)
 
   return (
     <div className="app">
@@ -307,6 +226,8 @@ export default function App() {
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         aiOpen={aiOpen}
         onToggleAi={() => setAiOpen((v) => !v)}
+        auth={auth}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <div className={`shell ${sidebarOpen ? '' : 'no-sidebar'}`}>
@@ -316,9 +237,11 @@ export default function App() {
             currentId={pageId ?? undefined}
             user={user ?? undefined}
             bridgeKind={bridge.kind}
+            auth={auth}
             onSelect={selectPage}
             onReset={resetDemo}
             onOpenPalette={() => setPaletteOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -327,23 +250,19 @@ export default function App() {
             <Editor
               page={page}
               blocks={blocks}
-              focusIndex={focusIndex}
-              onFocusHandled={() => setFocusIndex(null)}
+              syncToken={syncToken}
+              onIntents={(intents) => {
+                void applyIntents(intents)
+              }}
               onRename={renamePage}
-              onPatch={patchText}
-              onInsertAfter={insertAfter}
-              onDelete={deleteBlock}
-              onToggle={toggleTodo}
-              onConvert={convertBlock}
-              onSelect={setSelected}
-              selectedId={selected?.id ?? null}
+              onCursor={(id, text) => setCursor({ id, text })}
             />
           ) : (
-            <div className="main">
-              <div className="doc">
-                <div className="hint">正在加载工作区…</div>
-              </div>
-            </div>
+            <EmptyState
+              auth={auth}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onCreateDemo={() => void resetDemo()}
+            />
           )
         ) : (
           <AiChat
@@ -369,13 +288,27 @@ export default function App() {
         )}
       </div>
 
+      {error && (
+        <div className="toast" onClick={() => setError(null)}>
+          {error}
+          <span className="toast-close">×</span>
+        </div>
+      )}
+
+      {settingsOpen && auth && (
+        <Settings
+          auth={auth}
+          onClose={() => setSettingsOpen(false)}
+          onSubmit={setToken}
+          onClear={clearToken}
+        />
+      )}
+
       {paletteOpen && (
         <CommandPalette
           pages={pages}
           onClose={() => setPaletteOpen(false)}
-          onSelectPage={(id) => {
-            void selectPage(id)
-          }}
+          onSelectPage={selectPage}
           onReset={() => {
             void resetDemo()
           }}
@@ -385,6 +318,65 @@ export default function App() {
           }}
         />
       )}
+    </div>
+  )
+}
+
+function EmptyState({
+  auth,
+  onOpenSettings,
+  onCreateDemo,
+}: {
+  auth: AuthState | null
+  onOpenSettings: () => void
+  onCreateDemo: () => void
+}) {
+  const connected = auth?.configured
+  return (
+    <div className="main">
+      <div className="doc">
+        <h1 className="doc-title" style={{ fontSize: 28 }}>
+          {connected ? '看不到任何页面' : '还没有连接工作区'}
+        </h1>
+        {connected ? (
+          <>
+            <p className="empty-lead">
+              这个集成还没有被连接到任何页面。Notion 对这种情况统一返回「找不到」，
+              不会告诉你是权限问题，所以列表看起来就是空的。
+            </p>
+            <ol className="steps">
+              <li>在 Notion 里打开想用的页面</li>
+              <li>
+                右上角 <code>···</code> → <b>连接</b> → 选中你的集成
+              </li>
+              <li>回到这里点刷新</li>
+            </ol>
+            <div className="settings-actions">
+              <button className="btn primary" onClick={() => window.location.reload()}>
+                刷新
+              </button>
+              <button className="btn" onClick={onOpenSettings}>
+                换个 token
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="empty-lead">
+              现在显示的是本地演示数据之外的空白状态。连接一个 Integration Token
+              就能读写你自己的 Notion 工作区。
+            </p>
+            <div className="settings-actions">
+              <button className="btn primary" onClick={onOpenSettings}>
+                连接 Notion
+              </button>
+              <button className="btn" onClick={onCreateDemo}>
+                载入演示数据
+              </button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   )
 }

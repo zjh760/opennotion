@@ -1,11 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 
-import type { Bridge } from './index'
+import type { AuthState, Bridge, TokenResult } from './index'
 import type { Intent, PageContent, PageMeta, SearchHit, User } from '../types'
 
 /**
- * 桌面壳里的桥。每个方法对应 src-tauri 里一个 #[tauri::command]，
- * 命令再调用 notion-core 的 MockAdapter / RestAdapter。
+ * 桌面壳里的桥。每个方法对应 src-tauri 里一个 #[tauri::command]。
+ *
+ * token 只往 Rust 送一次，之后再也不会回到前端。
  */
 export class TauriBridge implements Bridge {
   readonly kind = 'tauri' as const
@@ -18,7 +19,6 @@ export class TauriBridge implements Bridge {
     return invoke<PageContent>('get_page', { pageId: id })
   }
 
-  /** 意图原样交给 Rust：编译、合并、限流、重试都在那边。 */
   async applyIntents(intents: Intent[]): Promise<void> {
     await invoke('apply_intents', { intents })
   }
@@ -29,6 +29,18 @@ export class TauriBridge implements Bridge {
 
   async me(): Promise<User> {
     return invoke<User>('me')
+  }
+
+  async authState(): Promise<AuthState> {
+    return invoke<AuthState>('auth_state')
+  }
+
+  async setToken(token: string): Promise<TokenResult> {
+    return invoke<TokenResult>('set_token', { token })
+  }
+
+  async clearToken(): Promise<TokenResult> {
+    return invoke<TokenResult>('clear_token')
   }
 
   async reset(): Promise<void> {

@@ -1,0 +1,18 @@
+[package]
+name = "notion-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "凭证存储：把 Integration Token 放进系统钥匙串"
+
+[dependencies]
+# Windows 走 Credential Manager，macOS 走 Keychain。
+# Linux 这里用内核 keyring（纯 Rust、无需 dbus），会话结束即失效；
+# 如果要做 Linux 桌面发行版，把 linux-native 换成 sync-secret-service，
+# 代价是需要系统装 libdbus-1-dev。
+keyring = { version = "3", default-features = false, features = [
+  "apple-native",
+  "windows-native",
+  "linux-native",
+] }
+thiserror.workspace = true

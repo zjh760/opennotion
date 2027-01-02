@@ -66,6 +66,8 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       try {
+        // OAuth 的 access token 会过期，先静默续期再读状态，免得一开局就报未授权
+        await bridge.oauthEnsureFresh().catch(() => false)
         setAuth(await bridge.authState())
         setAiConfig(await bridge.aiState())
         const ps = await bridge.listPages()
@@ -192,13 +194,33 @@ export default function App() {
   }, [bridge])
 
   const clearToken = useCallback(async () => {
-    const result = await bridge.clearToken()
+    // OAuth 授权和手填 token 是两条独立的凭证，断开时要清对应的那条
+    const current = await bridge.authState()
+    const result =
+      current.source === 'oauth'
+        ? await bridge.oauthLogout()
+        : await bridge.clearToken()
     setAuth(await bridge.authState())
     const ps = await bridge.listPages()
     setPages(ps)
     setPageId(ps[0]?.id ?? null)
     return result
   }, [bridge])
+
+  const oauthLogin = useCallback(
+    async (clientId: string, clientSecret: string) => {
+      const result = await bridge.oauthLogin(clientId, clientSecret)
+      if (result.ok) {
+        setAuth(await bridge.authState())
+        const ps = await bridge.listPages()
+        setPages(ps)
+        setPageId(ps[0]?.id ?? null)
+        setUser(await bridge.me().catch(() => null))
+      }
+      return result
+    },
+    [bridge],
+  )
 
   // ---------- AI ----------
 
@@ -401,6 +423,7 @@ export default function App() {
             onClose={() => setSettingsOpen(false)}
             onSubmit={setToken}
             onClear={clearToken}
+            onOauthLogin={oauthLogin}
             onRecheck={recheck}
             onProbe={() => bridge.probe()}
             onSaveAi={async (baseUrl, model, key) => {

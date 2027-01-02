@@ -276,6 +276,22 @@ export class MockBridge implements Bridge {
     return { ok: true, message: '当前已经是本地演示数据' }
   }
 
+  async oauthLogin(): Promise<TokenResult> {
+    return {
+      ok: false,
+      message:
+        '浏览器预览模式没有 Rust 后端，开不了本机回调。请用桌面版，或者直接填 Integration Token。',
+    }
+  }
+
+  async oauthLogout(): Promise<TokenResult> {
+    return { ok: true, message: '当前已经是本地演示数据' }
+  }
+
+  async oauthEnsureFresh(): Promise<boolean> {
+    return false
+  }
+
   async reset(): Promise<void> {
     localStorage.removeItem(STORAGE_KEY)
     this.store = seedStore()

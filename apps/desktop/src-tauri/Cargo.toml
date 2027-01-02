@@ -1,6 +1,6 @@
 [package]
 name = "opennotion-desktop"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 description = "opennotion 桌面宿主：把 Tauri 命令接到 notion-core"
 

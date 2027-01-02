@@ -43,6 +43,18 @@ export class TauriBridge implements Bridge {
     return invoke<TokenResult>('clear_token')
   }
 
+  async oauthLogin(clientId: string, clientSecret: string): Promise<TokenResult> {
+    return invoke<TokenResult>('oauth_login', { clientId, clientSecret })
+  }
+
+  async oauthLogout(): Promise<TokenResult> {
+    return invoke<TokenResult>('oauth_logout')
+  }
+
+  async oauthEnsureFresh(): Promise<boolean> {
+    return invoke<boolean>('oauth_ensure_fresh')
+  }
+
   async reset(): Promise<void> {
     await invoke('reset_demo')
   }

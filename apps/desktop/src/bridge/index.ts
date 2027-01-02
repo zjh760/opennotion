@@ -4,7 +4,7 @@ import { TauriBridge } from './tauri'
 
 export interface AuthState {
   configured: boolean
-  source: 'mock' | 'token'
+  source: 'mock' | 'token' | 'oauth'
   workspace?: string | null
   account?: string | null
 }
@@ -46,6 +46,11 @@ export interface Bridge {
   authState(): Promise<AuthState>
   setToken(token: string): Promise<TokenResult>
   clearToken(): Promise<TokenResult>
+  /** 走 OAuth：开系统浏览器，回调打到本机 127.0.0.1 */
+  oauthLogin(clientId: string, clientSecret: string): Promise<TokenResult>
+  oauthLogout(): Promise<TokenResult>
+  /** access token 过期时静默续期；返回 false 表示没有 OAuth 授权 */
+  oauthEnsureFresh(): Promise<boolean>
   aiState(): Promise<AiConfigState>
   setAiConfig(baseUrl: string, model: string, key: string): Promise<AiConfigState>
   clearAiConfig(): Promise<AiConfigState>

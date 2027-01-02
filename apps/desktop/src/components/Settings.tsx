@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Info, KeyRound, RefreshCw } from 'lucide-react'
+import { Globe, Info, KeyRound, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -24,6 +24,7 @@ interface Props {
   onClose: () => void
   onSubmit: (token: string) => Promise<TokenResult>
   onClear: () => Promise<TokenResult>
+  onOauthLogin: (clientId: string, clientSecret: string) => Promise<TokenResult>
   onRecheck: () => Promise<number>
   onProbe: () => Promise<string[]>
   onSaveAi: (baseUrl: string, model: string, key: string) => Promise<AiConfigState>
@@ -79,6 +80,7 @@ export default function Settings({
   onClose,
   onSubmit,
   onClear,
+  onOauthLogin,
   onRecheck,
   onProbe,
   onSaveAi,
@@ -92,6 +94,11 @@ export default function Settings({
   const [checking, setChecking] = useState(false)
   const [probing, setProbing] = useState(false)
   const [probeLines, setProbeLines] = useState<string[] | null>(null)
+
+  const [showOauth, setShowOauth] = useState(false)
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [oauthBusy, setOauthBusy] = useState(false)
 
   const [aiBase, setAiBase] = useState(ai?.baseUrl || 'https://api.openai.com/v1')
   const [aiModel, setAiModel] = useState(ai?.model || '')
@@ -129,6 +136,17 @@ export default function Settings({
       setProbeLines([`诊断失败：${e instanceof Error ? e.message : String(e)}`])
     }
     setProbing(false)
+  }
+
+  const startOauth = async () => {
+    setOauthBusy(true)
+    setResult(null)
+    try {
+      setResult(await onOauthLogin(clientId.trim(), clientSecret.trim()))
+    } catch (e) {
+      setResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+    }
+    setOauthBusy(false)
   }
 
   const saveAi = async () => {
@@ -214,6 +232,88 @@ export default function Settings({
               </div>
             )}
 
+            {!showOauth ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => setShowOauth(true)}
+              >
+                <Globe data-icon="inline-start" />
+                用浏览器登录
+              </Button>
+            ) : (
+              <div className="flex flex-col gap-3 rounded-lg border border-border/70 p-3">
+                <Field
+                  label="Client ID"
+                  hint={
+                    <InfoDot>
+                      <ol className="flex list-decimal flex-col gap-1.5 pl-4">
+                        <li>
+                          打开 <span className="font-mono">app.notion.com/developers/connections</span>
+                          ，新建 <span className="font-mono">Public</span> 集成
+                        </li>
+                        <li>
+                          回调地址填{' '}
+                          <span className="font-mono">http://127.0.0.1:8765/callback</span>
+                          ，再加 8767、8769 两条备用
+                        </li>
+                        <li>复制它的 Client ID 与 Client Secret</li>
+                      </ol>
+                      <p className="mt-2 text-muted-foreground">
+                        回调走本机回环，不经过任何服务器。授权完成后浏览器会自动切回应用。
+                      </p>
+                    </InfoDot>
+                  }
+                >
+                  <Input
+                    value={clientId}
+                    placeholder="client_id"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setClientId(e.target.value)}
+                  />
+                </Field>
+
+                <Field label="Client Secret">
+                  <Input
+                    type="password"
+                    value={clientSecret}
+                    placeholder="client_secret"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setClientSecret(e.target.value)}
+                  />
+                </Field>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={startOauth}
+                    disabled={
+                      oauthBusy || !clientId.trim() || !clientSecret.trim()
+                    }
+                  >
+                    {oauthBusy ? '等待浏览器授权…' : '开始授权'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setShowOauth(false)}
+                    disabled={oauthBusy}
+                  >
+                    取消
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <span className="h-px flex-1 bg-border" />
+              <span className="text-xs text-muted-foreground">或者手填一条 token</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+
             <Field
               label="Integration Token"
               hint={
@@ -266,7 +366,7 @@ export default function Settings({
               </Button>
               {auth.configured && (
                 <Button size="sm" variant="ghost" onClick={clear} disabled={busy}>
-                  断开
+                  {auth.source === 'oauth' ? '退出授权' : '断开'}
                 </Button>
               )}
               {auth.configured && (

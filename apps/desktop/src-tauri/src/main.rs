@@ -11,6 +11,8 @@
 //!
 //! token 只存在于 Rust 侧和系统钥匙串里，前端永远拿不到。
 
+mod oauth;
+
 use std::sync::{Arc, RwLock};
 
 use notion_auth::{looks_like_token, KeyringStore, TokenStore};
@@ -24,6 +26,7 @@ use tauri::State;
 struct AppState {
     adapter: RwLock<Arc<dyn NotionAdapter>>,
     tokens: KeyringStore,
+    oauth: KeyringStore,
     ai: KeyringStore,
 }
 
@@ -31,6 +34,37 @@ impl AppState {
     fn adapter(&self) -> Arc<dyn NotionAdapter> {
         self.adapter.read().expect("adapter 锁被污染").clone()
     }
+}
+
+/// OAuth 授权结果连同当时用的应用凭证一起存。
+///
+/// 存 client_id / client_secret 是因为刷新 access_token 时要重新做 Basic 认证，
+/// 而刷新可能发生在启动时，那时用户不在场、无法重新输入。
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct OAuthCreds {
+    client_id: String,
+    client_secret: String,
+    access_token: String,
+    refresh_token: String,
+    workspace_name: String,
+    bot_id: String,
+}
+
+fn load_oauth(store: &KeyringStore) -> Option<OAuthCreds> {
+    let raw = store.load().ok().flatten()?;
+    let creds: OAuthCreds = serde_json::from_str(&raw).ok()?;
+    if creds.access_token.is_empty() {
+        return None;
+    }
+    Some(creds)
+}
+
+fn save_oauth(store: &KeyringStore, creds: &OAuthCreds) -> Result<(), String> {
+    let raw = serde_json::to_string(creds).map_err(|e| e.to_string())?;
+    store
+        .save(&raw)
+        .map_err(|e| format!("写入钥匙串失败：{}", e))
 }
 
 /// 存在钥匙串里的 AI 配置。三项一起序列化成 JSON 放同一个条目，
@@ -80,10 +114,15 @@ struct TokenResult {
 
 fn build_state() -> AppState {
     let tokens = KeyringStore::opennotion();
+    let oauth = KeyringStore::new("opennotion", "notion-oauth");
+
+    // OAuth 优先于手填的 Integration Token：前者权限范围更大，是用户主动授权的结果。
+    let restored = load_oauth(&oauth)
+        .map(|c| c.access_token)
+        .or_else(|| tokens.load().ok().flatten());
 
     // 启动时如果有 token，直接接真 API；连不上就退回本地演示，
     // 不能让用户因为一条过期凭证打不开软件。
-    let restored = tokens.load().ok().flatten();
     let adapter: Arc<dyn NotionAdapter> = match &restored {
         Some(token) => Arc::new(RestAdapter::new(token.clone())),
         None => Arc::new(MockAdapter::demo()),
@@ -92,6 +131,7 @@ fn build_state() -> AppState {
     AppState {
         adapter: RwLock::new(adapter),
         tokens,
+        oauth,
         ai: KeyringStore::ai_config(),
     }
 }

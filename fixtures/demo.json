@@ -1,0 +1,215 @@
+{
+  "pages": [
+    {
+      "meta": {
+        "id": "page_start",
+        "title": "开始使用",
+        "icon": "👋",
+        "last_edited": "2027-01-02T09:12:00.000Z"
+      },
+      "blocks": [
+        {
+          "id": "b_welcome_h1",
+          "kind": { "type": "heading_1" },
+          "text": { "spans": [{ "text": "开始使用" }] }
+        },
+        {
+          "id": "b_welcome_p1",
+          "kind": { "type": "paragraph" },
+          "text": {
+            "spans": [
+              { "text": "这是一个第三方 Notion 客户端。数据、权限、协作仍然在 Notion 云端，这里只是换了一层界面。" }
+            ]
+          }
+        },
+        {
+          "id": "b_welcome_callout",
+          "kind": { "type": "callout", "emoji": "💡" },
+          "text": {
+            "spans": [
+              { "text": "所有编辑都先落到本地意图队列，再攒批写回。所以断网也能继续写。" }
+            ]
+          }
+        },
+        {
+          "id": "b_welcome_divider",
+          "kind": { "type": "divider" },
+          "text": { "spans": [] }
+        },
+        {
+          "id": "b_welcome_h2",
+          "kind": { "type": "heading_2" },
+          "text": { "spans": [{ "text": "可以试试" }] }
+        },
+        {
+          "id": "b_try_1",
+          "kind": { "type": "bulleted_list_item" },
+          "text": { "spans": [{ "text": "在任意段落里按 Enter 新建块" }] }
+        },
+        {
+          "id": "b_try_2",
+          "kind": { "type": "bulleted_list_item" },
+          "text": { "spans": [{ "text": "行首输入 # / ## / - / [] / > 会自动换块类型" }] }
+        },
+        {
+          "id": "b_try_3",
+          "kind": { "type": "bulleted_list_item" },
+          "text": { "spans": [{ "text": "按 Ctrl+K 打开命令面板" }] },
+          "children": [
+            {
+              "id": "b_try_3_1",
+              "parent_id": "b_try_3",
+              "kind": { "type": "bulleted_list_item" },
+              "text": { "spans": [{ "text": "命令面板里也能直接问 AI" }] }
+            }
+          ]
+        },
+        {
+          "id": "b_try_4",
+          "kind": { "type": "to_do", "checked": false },
+          "text": { "spans": [{ "text": "选中一段文字，让 AI 改短" }] }
+        },
+        {
+          "id": "b_try_5",
+          "kind": { "type": "to_do", "checked": true },
+          "text": { "spans": [{ "text": "打开右侧 AI 面板看两种模式的差别" }] }
+        }
+      ]
+    },
+    {
+      "meta": {
+        "id": "page_spec",
+        "title": "客户端架构笔记",
+        "icon": "🧱",
+        "last_edited": "2027-01-01T18:40:00.000Z"
+      },
+      "blocks": [
+        {
+          "id": "b_spec_h1",
+          "kind": { "type": "heading_1" },
+          "text": { "spans": [{ "text": "客户端架构笔记" }] }
+        },
+        {
+          "id": "b_spec_p1",
+          "kind": { "type": "paragraph" },
+          "text": {
+            "spans": [
+              { "text": "UI 不直接调 API，而是产出带类型的" },
+              { "text": "意图", "bold": true },
+              { "text": "，交给编译器和同步队列。" }
+            ]
+          }
+        },
+        {
+          "id": "b_spec_h2",
+          "kind": { "type": "heading_2" },
+          "text": { "spans": [{ "text": "为什么要这一层" }] }
+        },
+        {
+          "id": "b_spec_quote",
+          "kind": { "type": "quote" },
+          "text": {
+            "spans": [
+              { "text": "限流要求攒批，墨水屏也要求攒批。同一个约束，同一个解。" }
+            ]
+          }
+        },
+        {
+          "id": "b_spec_1",
+          "kind": { "type": "numbered_list_item" },
+          "text": { "spans": [{ "text": "同一个块被改 11 次，只发 1 次 PATCH" }] }
+        },
+        {
+          "id": "b_spec_2",
+          "kind": { "type": "numbered_list_item" },
+          "text": { "spans": [{ "text": "超过 100 个块的插入自动切批" }] }
+        },
+        {
+          "id": "b_spec_3",
+          "kind": { "type": "numbered_list_item" },
+          "text": { "spans": [{ "text": "移动块 = 删除 + 重建，ID 会变" }] }
+        },
+        {
+          "id": "b_spec_code",
+          "kind": { "type": "code", "language": "rust" },
+          "text": {
+            "spans": [
+              {
+                "text": "pub fn compile(intents: &[Intent]) -> Result<Vec<ApiCall>, CompileError>"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b_spec_h2b",
+          "kind": { "type": "heading_2" },
+          "text": { "spans": [{ "text": "已知限制" }] }
+        },
+        {
+          "id": "b_spec_p2",
+          "kind": { "type": "paragraph" },
+          "text": {
+            "spans": [
+              { "text": "公开 API 的 append 只能加到父块末尾，中间插入要重建尾部。这是产品级约束，不是实现偷懒。" }
+            ]
+          }
+        },
+        {
+          "id": "b_spec_unknown",
+          "kind": { "type": "unknown", "raw_type": "synced_block" },
+          "readonly": true,
+          "text": { "spans": [{ "text": "同步块（客户端暂不支持）" }] }
+        }
+      ]
+    },
+    {
+      "meta": {
+        "id": "page_roadmap",
+        "title": "路线图",
+        "icon": "🗺️",
+        "last_edited": "2026-12-28T10:02:00.000Z"
+      },
+      "blocks": [
+        {
+          "id": "b_rm_h1",
+          "kind": { "type": "heading_1" },
+          "text": { "spans": [{ "text": "路线图" }] }
+        },
+        {
+          "id": "b_rm_todo1",
+          "kind": { "type": "to_do", "checked": true },
+          "text": { "spans": [{ "text": "编译器与适配器契约" }] }
+        },
+        {
+          "id": "b_rm_todo2",
+          "kind": { "type": "to_do", "checked": true },
+          "text": { "spans": [{ "text": "PC 端编辑器" }] }
+        },
+        {
+          "id": "b_rm_todo3",
+          "kind": { "type": "to_do", "checked": false },
+          "text": { "spans": [{ "text": "本地缓存与 outbox" }] }
+        },
+        {
+          "id": "b_rm_todo4",
+          "kind": { "type": "to_do", "checked": false },
+          "text": { "spans": [{ "text": "OAuth 与网关" }] }
+        },
+        {
+          "id": "b_rm_todo5",
+          "kind": { "type": "to_do", "checked": false },
+          "text": { "spans": [{ "text": "安卓墨水屏皮肤" }] }
+        },
+        {
+          "id": "b_rm_p",
+          "kind": { "type": "paragraph" },
+          "text": {
+            "spans": [
+              { "text": "ESP32 副屏是独立产品线，不在同一条时间线上。" }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

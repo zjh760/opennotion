@@ -1,0 +1,17 @@
+[package]
+name = "opennotion-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "opennotion 桌面宿主：把 Tauri 命令接到 notion-core"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notion-core = { path = "../../../crates/notion-core" }
+
+# 作为独立 workspace，避免和仓库根 workspace 的成员/特性互相影响
+[workspace]

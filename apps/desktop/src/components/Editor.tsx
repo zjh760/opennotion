@@ -53,8 +53,9 @@ export default function Editor({
     }
   }, [])
 
-  const handleChange = () => {
-    // 光标位置单独一个更短的防抖，AI 要用它当作用对象
+  // 光标位置单独一个更短的防抖，AI 要用它当作用对象。
+  // 不能只靠 onChange：点进另一个块并没有改动文档，但作用对象已经变了。
+  const emitCursor = () => {
     if (cursorTimer.current !== null) window.clearTimeout(cursorTimer.current)
     cursorTimer.current = window.setTimeout(() => {
       try {
@@ -68,7 +69,11 @@ export default function Editor({
       } catch {
         // 光标不在编辑器里时忽略
       }
-    }, 250)
+    }, 180)
+  }
+
+  const handleChange = () => {
+    emitCursor()
 
     if (commitTimer.current !== null) window.clearTimeout(commitTimer.current)
     commitTimer.current = window.setTimeout(() => {
@@ -91,7 +96,12 @@ export default function Editor({
         </div>
 
         <div className="bn-host">
-          <BlockNoteView editor={editor} theme="light" onChange={handleChange} />
+          <BlockNoteView
+            editor={editor}
+            theme="light"
+            onChange={handleChange}
+            onSelectionChange={emitCursor}
+          />
         </div>
 
         <div className="hint">

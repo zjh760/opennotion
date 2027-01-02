@@ -11,8 +11,6 @@
 //!
 //! token 只存在于 Rust 侧和系统钥匙串里，前端永远拿不到。
 
-mod oauth;
-
 use std::sync::{Arc, RwLock};
 
 use notion_auth::{looks_like_token, KeyringStore, TokenStore};
@@ -162,7 +160,8 @@ async fn me(state: State<'_, AppState>) -> Result<User, String> {
 
 #[tauri::command]
 async fn auth_state(state: State<'_, AppState>) -> Result<AuthState, String> {
-    let has_token = state.tokens.load().ok().flatten().is_some();
+    let oauth = load_oauth(&state.oauth);
+    let has_token = oauth.is_some() || state.tokens.load().ok().flatten().is_some();
     let (workspace, account) = if has_token {
         match state.adapter().me().await {
             Ok(u) => (Some(u.workspace), Some(u.name)),
@@ -173,7 +172,14 @@ async fn auth_state(state: State<'_, AppState>) -> Result<AuthState, String> {
     };
     Ok(AuthState {
         configured: has_token,
-        source: if has_token { "token" } else { "mock" }.into(),
+        source: if oauth.is_some() {
+            "oauth"
+        } else if has_token {
+            "token"
+        } else {
+            "mock"
+        }
+        .into(),
         workspace,
         account,
     })
@@ -235,6 +241,101 @@ async fn clear_token(state: State<'_, AppState>) -> Result<TokenResult, String> 
         workspace: None,
         account: None,
     })
+}
+
+// ---------- OAuth ----------
+
+/// 走完整的 OAuth 授权：开系统浏览器 → 用户允许 → 本机 127.0.0.1 接住回调。
+///
+/// 这里的监听完全发生在用户机器上，不经过任何云端服务；
+/// 具体实现见 `notion_auth::oauth`。
+#[tauri::command]
+async fn oauth_login(
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: String,
+) -> Result<TokenResult, String> {
+    let tokens = notion_auth::oauth::run_login(&client_id, &client_secret).await?;
+
+    let creds = OAuthCreds {
+        client_id: client_id.trim().to_string(),
+        client_secret: client_secret.trim().to_string(),
+        access_token: tokens.access_token.clone(),
+        refresh_token: tokens.refresh_token.clone(),
+        workspace_name: tokens.workspace_name.clone(),
+        bot_id: tokens.bot_id.clone(),
+    };
+    save_oauth(&state.oauth, &creds)?;
+    *state.adapter.write().map_err(|_| "adapter 锁被污染")? =
+        Arc::new(RestAdapter::new(tokens.access_token));
+
+    Ok(TokenResult {
+        ok: true,
+        message: format!("已连接工作区「{}」", tokens.workspace_name),
+        workspace: Some(tokens.workspace_name),
+        account: None,
+    })
+}
+
+#[tauri::command]
+async fn oauth_logout(state: State<'_, AppState>) -> Result<TokenResult, String> {
+    state
+        .oauth
+        .clear()
+        .map_err(|e| format!("删除钥匙串条目失败：{}", e))?;
+
+    // 还有手填的 Integration Token 就用它，否则退回演示数据
+    let fallback = state.tokens.load().ok().flatten();
+    let adapter: Arc<dyn NotionAdapter> = match fallback {
+        Some(t) => Arc::new(RestAdapter::new(t)),
+        None => Arc::new(MockAdapter::demo()),
+    };
+    *state.adapter.write().map_err(|_| "adapter 锁被污染")? = adapter;
+
+    Ok(TokenResult {
+        ok: true,
+        message: "已退出 Notion 授权".into(),
+        workspace: None,
+        account: None,
+    })
+}
+
+/// access_token 会过期。启动后调一次，需要时静默续期，用户不必重新登录。
+///
+/// 返回 false 表示当前没有 OAuth 授权，调用方不用管。
+#[tauri::command]
+async fn oauth_ensure_fresh(state: State<'_, AppState>) -> Result<bool, String> {
+    let Some(creds) = load_oauth(&state.oauth) else {
+        return Ok(false);
+    };
+
+    let probe = RestAdapter::new(creds.access_token.clone());
+    if probe.me().await.is_ok() {
+        return Ok(true);
+    }
+
+    let fresh = notion_auth::oauth::refresh(
+        &creds.client_id,
+        &creds.client_secret,
+        &creds.refresh_token,
+    )
+    .await?;
+
+    let updated = OAuthCreds {
+        access_token: fresh.access_token.clone(),
+        // Notion 会轮换 refresh_token，拿不到就沿用旧的
+        refresh_token: if fresh.refresh_token.is_empty() {
+            creds.refresh_token
+        } else {
+            fresh.refresh_token
+        },
+        ..creds
+    };
+    save_oauth(&state.oauth, &updated)?;
+    *state.adapter.write().map_err(|_| "adapter 锁被污染")? =
+        Arc::new(RestAdapter::new(fresh.access_token));
+
+    Ok(true)
 }
 
 /// 前端只发意图；合并成几次调用、按什么顺序发，全由编译器决定。
@@ -547,6 +648,9 @@ fn main() {
             auth_state,
             set_token,
             clear_token,
+            oauth_login,
+            oauth_logout,
+            oauth_ensure_fresh,
             apply_intents,
             reset_demo,
             ai_state,

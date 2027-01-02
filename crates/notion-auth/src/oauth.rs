@@ -11,6 +11,10 @@
 //!
 //! 端口固定为 8765/8767/8769 三选一：Notion 要求回调地址精确匹配，
 //! 不能随机端口，所以预先在集成后台把这几个都登记上，被占用时顺延。
+//!
+//! 这一段刻意放在 `notion-auth` 而不是 `src-tauri`：
+//! 它不依赖 Tauri，因此可以在任何机器上编译和测试，
+//! 不必先装好 webkit2gtk 之类的系统库。
 
 use std::time::Duration;
 
@@ -111,7 +115,10 @@ async fn exchange(
 
 async fn parse_token_response(resp: reqwest::Response) -> Result<OAuthTokens, String> {
     let status = resp.status();
-    let body: serde_json::Value = resp.json().await.map_err(|e| format!("解析响应失败：{}", e))?;
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败：{}", e))?;
 
     if !status.is_success() {
         return Err(format!(
@@ -145,7 +152,7 @@ async fn bind_first_free() -> Result<(TcpListener, u16), String> {
         // 只绑回环地址：这既是安全边界，也让 Windows 不弹防火墙提示
         match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(l) => return Ok((l, port)),
-            Err(e) => last = format!("{} 端口 {}：{}", port, e, e),
+            Err(e) => last = format!("端口 {}：{}", port, e),
         }
     }
     Err(format!(
@@ -154,7 +161,10 @@ async fn bind_first_free() -> Result<(TcpListener, u16), String> {
     ))
 }
 
-async fn wait_for_callback(listener: TcpListener) -> Result<(String, String), String> {
+/// 等一次回调，接住 code 后立刻关掉连接。
+///
+/// `pub(crate)` 是为了让测试能直接驱动它，不必真的打开浏览器。
+pub(crate) async fn wait_for_callback(listener: TcpListener) -> Result<(String, String), String> {
     let (mut socket, _) = tokio::time::timeout(WAIT, listener.accept())
         .await
         .map_err(|_| "等待授权超时（5 分钟），请重新点登录".to_string())?
@@ -324,6 +334,79 @@ fn open_browser(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpStream;
+
+    /// 真的起一个监听，真的发一个 HTTP 请求过去，验证能接住 code。
+    /// 这就是浏览器重定向到 127.0.0.1 时发生的事。
+    #[tokio::test]
+    async fn captures_code_from_loopback_callback() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move { wait_for_callback(listener).await });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = format!(
+            "GET /callback?code=abc-123&state=xyz HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            port
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+
+        let (code, state) = server.await.unwrap().unwrap();
+        assert_eq!(code, "abc-123");
+        assert_eq!(state, "xyz");
+    }
+
+    #[tokio::test]
+    async fn reports_denied_authorization() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { wait_for_callback(listener).await });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client
+            .write_all(b"GET /callback?error=access_denied HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+
+        let err = server.await.unwrap().unwrap_err();
+        assert!(err.contains("access_denied"), "实际错误：{}", err);
+    }
+
+    #[tokio::test]
+    async fn rejects_wrong_path() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { wait_for_callback(listener).await });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client
+            .write_all(b"GET /favicon.ico HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+
+        assert!(server.await.unwrap().is_err());
+    }
+
+    /// 回调必须回到 200 且响应体长度正确，否则浏览器会一直转圈。
+    #[tokio::test]
+    async fn answers_with_valid_http() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { wait_for_callback(listener).await });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client
+            .write_all(b"GET /callback?code=c&state=s HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).await.unwrap();
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.starts_with("HTTP/1.1 200 OK"), "实际开头：{}", &text[..30.min(text.len())]);
+        assert!(text.contains("授权成功"));
+    }
 
     #[test]
     fn encodes_query_values() {

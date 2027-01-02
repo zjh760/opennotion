@@ -1,11 +1,13 @@
-//! 凭证存储。
+//! 凭证存储与 OAuth。
 //!
-//! 只存一样东西：Notion 的 Integration Token。
+//! 存两样东西：Integration Token（手填）与 OAuth 的 access/refresh token。
 //!
 //! 规则（见 docs/DESIGN.md §7.1）：
 //! - 明文永远不落前端、不落配置文件、不进日志
 //! - 存进操作系统钥匙串：Windows Credential Manager / macOS Keychain / Linux Secret Service
-//! - 集成 token 不会过期，所以没有 refresh 流程；撤销靠用户在 Notion 后台 revoke
+//! - Integration Token 不会过期；OAuth 的 access token 会，靠 refresh token 续
+
+pub mod oauth;
 
 use std::sync::Mutex;
 

@@ -16,6 +16,20 @@ export interface TokenResult {
   account?: string | null
 }
 
+/** AI 配置的只读视图，不含密钥。 */
+export interface AiConfigState {
+  configured: boolean
+  baseUrl: string
+  model: string
+}
+
+/** 模型只返回「做什么」和「改成什么」，落到哪个块由前端决定。 */
+export interface AiReply {
+  action: 'replace' | 'delete' | 'none'
+  summary: string
+  text: string
+}
+
 /**
  * UI 只认这个接口。
  *
@@ -32,6 +46,10 @@ export interface Bridge {
   authState(): Promise<AuthState>
   setToken(token: string): Promise<TokenResult>
   clearToken(): Promise<TokenResult>
+  aiState(): Promise<AiConfigState>
+  setAiConfig(baseUrl: string, model: string, key: string): Promise<AiConfigState>
+  clearAiConfig(): Promise<AiConfigState>
+  aiPropose(prompt: string, targetText: string): Promise<AiReply>
   reset?(): Promise<void>
 }
 

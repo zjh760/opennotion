@@ -42,6 +42,14 @@ impl KeyringStore {
         Self::new("opennotion", "notion-integration-token")
     }
 
+    /// AI 的接口地址、模型名和密钥。
+    ///
+    /// 非机密字段也放这里，是为了避免另外发明一套配置文件位置；
+    /// 代价是读它要走一次钥匙串访问。
+    pub fn ai_config() -> Self {
+        Self::new("opennotion", "ai-config")
+    }
+
     fn entry(&self) -> Result<keyring::Entry, AuthError> {
         keyring::Entry::new(&self.service, &self.account)
             .map_err(|e| AuthError::Keyring(e.to_string()))

@@ -196,6 +196,21 @@ textarea {
   grid-template-columns: 0 minmax(0, 1fr) auto;
 }
 
+/* 必须显式指定列位：侧栏关掉时第一列宽 0，自动排列会把正文塞进这一列，
+   整页被压成一条竖排文字。 */
+.shell > .sidebar {
+  grid-column: 1;
+}
+
+.shell > .main,
+.shell > .chatwrap {
+  grid-column: 2;
+}
+
+.shell > .ai {
+  grid-column: 3;
+}
+
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -911,6 +926,19 @@ textarea {
   padding: 16px 18px 18px;
   max-height: 62vh;
   overflow: auto;
+}
+
+.settings-section {
+  margin: 22px 0 10px;
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-section:first-child {
+  margin-top: 0;
 }
 
 .settings-lead {

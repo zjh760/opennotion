@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { createBridge, type AuthState } from './bridge'
+import { createBridge, type AiConfigState, type AuthState } from './bridge'
 import { AiChat, AiPanel, type AiMessage } from './components/Ai'
 import CommandPalette from './components/CommandPalette'
 import Editor from './components/Editor'
@@ -8,6 +8,7 @@ import Settings from './components/Settings'
 import Sidebar from './components/Sidebar'
 import TopBar, { type Mode } from './components/TopBar'
 import { propose } from './lib/ai'
+import { textRich } from './lib/blocks'
 import { newId } from './lib/id'
 import type { Block, Intent, PageMeta, User } from './types'
 
@@ -27,6 +28,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   const [auth, setAuth] = useState<AuthState | null>(null)
+  const [aiConfig, setAiConfig] = useState<AiConfigState | null>(null)
   const [pending, setPending] = useState(0)
   const [recent, setRecent] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -50,11 +52,17 @@ export default function App() {
 
   useEffect(() => {
     void (async () => {
-      setAuth(await bridge.authState())
-      const ps = await bridge.listPages()
-      setPages(ps)
-      setUser(await bridge.me().catch(() => null))
-      if (ps[0]) setPageId(ps[0].id)
+      try {
+        setAuth(await bridge.authState())
+        setAiConfig(await bridge.aiState())
+        const ps = await bridge.listPages()
+        setPages(ps)
+        setUser(await bridge.me().catch(() => null))
+        if (ps[0]) setPageId(ps[0].id)
+      } catch (e) {
+        // 不吞异常：拉不到列表和「确实没有页面」必须能区分开
+        setError(`读取页面列表失败：${e instanceof Error ? e.message : String(e)}`)
+      }
     })()
   }, [bridge])
 
@@ -131,15 +139,32 @@ export default function App() {
   const setToken = useCallback(
     async (token: string) => {
       const result = await bridge.setToken(token)
-      if (result.ok) {
-        setAuth(await bridge.authState())
+      if (!result.ok) return result
+
+      setAuth(await bridge.authState())
+      try {
         const ps = await bridge.listPages()
         setPages(ps)
         setPageId(ps[0]?.id ?? null)
         setPage(null)
         setBlocks([])
+        // 把「连上了但读不到页面」直接说清楚，这是最容易卡住人的一步
+        return ps.length === 0
+          ? {
+              ...result,
+              message:
+                '已通过认证，但检索到 0 个页面。这说明集成还没有被连接到任何页面：去 Notion 打开页面 → 右上角 ··· → 连接，选中你的集成后再点一次「验证并连接」。',
+            }
+          : { ...result, message: `已连接，读到 ${ps.length} 个页面。` }
+      } catch (e) {
+        return {
+          ...result,
+          ok: false,
+          message: `认证通过，但读取页面列表失败：${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        }
       }
-      return result
     },
     [bridge],
   )
@@ -158,25 +183,62 @@ export default function App() {
   const sendAi = useCallback(
     async (text: string) => {
       if (!page) return
-      setAiMessages((prev) => [
-        ...prev,
-        { id: newId(), role: 'user', text },
-      ])
+      setAiMessages((prev) => [...prev, { id: newId(), role: 'user', text }])
       setAiBusy(true)
 
-      const result = propose(text, { pageTitle: page.title, target: cursor })
+      const push = (m: Omit<AiMessage, 'id'>) =>
+        setAiMessages((prev) => [...prev, { id: newId(), ...m }])
 
-      window.setTimeout(() => {
+      try {
+        // 配了接口就交给模型；没配就退回本地规则引擎，行为一致，只是能力有限
+        if (aiConfig?.configured && cursor) {
+          const reply = await bridge.aiPropose(text, cursor.text)
+          setAiBusy(false)
+
+          if (reply.action === 'none' || (reply.action === 'replace' && !reply.text.trim())) {
+            push({ role: 'bot', text: reply.summary || '模型没有给出可执行的修改' })
+            return
+          }
+
+          push({
+            role: 'bot',
+            text: '',
+            proposal: {
+              id: newId(),
+              summary: reply.summary || 'AI 修改',
+              before: cursor.text,
+              after: reply.action === 'delete' ? '（该块将被移除）' : reply.text,
+              intent:
+                reply.action === 'delete'
+                  ? { op: 'delete_blocks', ids: [cursor.id] }
+                  : {
+                      op: 'update_block',
+                      id: cursor.id,
+                      patch: { text: textRich(reply.text) },
+                    },
+            },
+          })
+          return
+        }
+
+        const result = propose(text, { pageTitle: page.title, target: cursor })
+        window.setTimeout(() => {
+          setAiBusy(false)
+          push(
+            result.kind === 'proposal'
+              ? { role: 'bot', text: '', proposal: result.proposal }
+              : { role: 'bot', text: result.text },
+          )
+        }, 240)
+      } catch (e) {
         setAiBusy(false)
-        setAiMessages((prev) => [
-          ...prev,
-          result.kind === 'proposal'
-            ? { id: newId(), role: 'bot', text: '', proposal: result.proposal }
-            : { id: newId(), role: 'bot', text: result.text },
-        ])
-      }, 240)
+        push({
+          role: 'bot',
+          text: `AI 调用失败：${e instanceof Error ? e.message : String(e)}`,
+        })
+      }
     },
-    [cursor, page],
+    [aiConfig, bridge, cursor, page],
   )
 
   const applyProposal = useCallback(
@@ -298,9 +360,20 @@ export default function App() {
       {settingsOpen && auth && (
         <Settings
           auth={auth}
+          ai={aiConfig}
           onClose={() => setSettingsOpen(false)}
           onSubmit={setToken}
           onClear={clearToken}
+          onSaveAi={async (baseUrl, model, key) => {
+            const state = await bridge.setAiConfig(baseUrl, model, key)
+            setAiConfig(state)
+            return state
+          }}
+          onClearAi={async () => {
+            const state = await bridge.clearAiConfig()
+            setAiConfig(state)
+            return state
+          }}
         />
       )}
 

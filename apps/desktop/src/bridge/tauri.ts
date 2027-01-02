@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-import type { AuthState, Bridge, TokenResult } from './index'
+import type { AiConfigState, AiReply, AuthState, Bridge, TokenResult } from './index'
 import type { Intent, PageContent, PageMeta, SearchHit, User } from '../types'
 
 /**
@@ -45,5 +45,21 @@ export class TauriBridge implements Bridge {
 
   async reset(): Promise<void> {
     await invoke('reset_demo')
+  }
+
+  async aiState(): Promise<AiConfigState> {
+    return invoke<AiConfigState>('ai_state')
+  }
+
+  async setAiConfig(baseUrl: string, model: string, key: string): Promise<AiConfigState> {
+    return invoke<AiConfigState>('set_ai_config', { baseUrl, model, key })
+  }
+
+  async clearAiConfig(): Promise<AiConfigState> {
+    return invoke<AiConfigState>('clear_ai_config')
+  }
+
+  async aiPropose(prompt: string, targetText: string): Promise<AiReply> {
+    return invoke<AiReply>('ai_propose', { prompt, targetText })
   }
 }

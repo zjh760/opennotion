@@ -18,18 +18,46 @@ use notion_core::{
     compile, ApiCall, Intent, MockAdapter, NotionAdapter, PageContent, PageMeta, RestAdapter,
     SearchHit, User,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 struct AppState {
     adapter: RwLock<Arc<dyn NotionAdapter>>,
     tokens: KeyringStore,
+    ai: KeyringStore,
 }
 
 impl AppState {
     fn adapter(&self) -> Arc<dyn NotionAdapter> {
         self.adapter.read().expect("adapter 锁被污染").clone()
     }
+}
+
+/// 存在钥匙串里的 AI 配置。三项一起序列化成 JSON 放同一个条目，
+/// 免得为了 base_url / model 这种非机密字段再发明一套配置文件位置。
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct AiConfig {
+    base_url: String,
+    model: String,
+    key: String,
+}
+
+/// 回给前端的配置视图，**永远不含 key**。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiState {
+    configured: bool,
+    base_url: String,
+    model: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiReply {
+    action: String,
+    summary: String,
+    text: String,
 }
 
 #[derive(Serialize)]
@@ -64,6 +92,7 @@ fn build_state() -> AppState {
     AppState {
         adapter: RwLock::new(adapter),
         tokens,
+        ai: KeyringStore::ai_config(),
     }
 }
 
@@ -207,6 +236,150 @@ async fn reset_demo(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- AI ----------
+
+const AI_SYSTEM: &str = "你是一个文档编辑助手。用户给你一段原文和一句指令。\n\
+只能返回一个 JSON 对象，不要解释，不要 markdown 代码块。\n\
+格式：{\"action\":\"replace\"|\"delete\"|\"none\",\"summary\":\"不超过 12 字的中文说明\",\"text\":\"修改后的完整文本\"}\n\
+action 为 delete 时 text 留空；无法执行时 action 为 none，并把原因写进 summary。";
+
+fn load_ai(store: &KeyringStore) -> Option<AiConfig> {
+    let raw = store.load().ok().flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// 模型经常不老实，把 JSON 包在 ``` 里或前后带话，这里做一次收尾。
+fn extract_reply(content: &str) -> Result<AiReply, String> {
+    let s = content.trim();
+    let start = s
+        .find('{')
+        .ok_or_else(|| format!("模型没有返回 JSON：{}", truncate(s, 200)))?;
+    let end = s
+        .rfind('}')
+        .ok_or_else(|| format!("模型返回的 JSON 不完整：{}", truncate(s, 200)))?;
+    let v: serde_json::Value = serde_json::from_str(&s[start..=end])
+        .map_err(|e| format!("解析模型返回的 JSON 失败：{}", e))?;
+    Ok(AiReply {
+        action: v["action"].as_str().unwrap_or("none").to_string(),
+        summary: v["summary"].as_str().unwrap_or("AI 修改").to_string(),
+        text: v["text"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn ai_state(state: State<'_, AppState>) -> Result<AiState, String> {
+    Ok(match load_ai(&state.ai) {
+        Some(c) if !c.base_url.is_empty() && !c.key.is_empty() => AiState {
+            configured: true,
+            base_url: c.base_url,
+            model: c.model,
+        },
+        _ => AiState {
+            configured: false,
+            base_url: String::new(),
+            model: String::new(),
+        },
+    })
+}
+
+#[tauri::command]
+async fn set_ai_config(
+    state: State<'_, AppState>,
+    base_url: String,
+    model: String,
+    key: String,
+) -> Result<AiState, String> {
+    let base_url = base_url.trim().trim_end_matches('/').to_string();
+    let model = model.trim().to_string();
+    let key = key.trim().to_string();
+
+    if base_url.is_empty() || model.is_empty() || key.is_empty() {
+        return Err("接口地址、模型名、密钥都不能为空".into());
+    }
+    if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
+        return Err("接口地址要以 http:// 或 https:// 开头".into());
+    }
+
+    let cfg = AiConfig {
+        base_url,
+        model,
+        key,
+    };
+    let raw = serde_json::to_string(&cfg).map_err(|e| e.to_string())?;
+    state
+        .ai
+        .save(&raw)
+        .map_err(|e| format!("写入钥匙串失败：{}", e))?;
+
+    Ok(AiState {
+        configured: true,
+        base_url: cfg.base_url,
+        model: cfg.model,
+    })
+}
+
+#[tauri::command]
+async fn clear_ai_config(state: State<'_, AppState>) -> Result<AiState, String> {
+    state.ai.clear().map_err(|e| e.to_string())?;
+    Ok(AiState {
+        configured: false,
+        base_url: String::new(),
+        model: String::new(),
+    })
+}
+
+/// 只负责把一句话变成结构化结果，**不直接改文档**。
+/// 具体改哪一块、改完怎么写入，仍然走意图 → 预览 → 确认那条路。
+#[tauri::command]
+async fn ai_propose(
+    state: State<'_, AppState>,
+    prompt: String,
+    target_text: String,
+) -> Result<AiReply, String> {
+    let cfg = load_ai(&state.ai).ok_or("还没有配置 AI 接口")?;
+    let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
+
+    let body = serde_json::json!({
+        "model": cfg.model,
+        "temperature": 0,
+        "messages": [
+            { "role": "system", "content": AI_SYSTEM },
+            { "role": "user", "content": format!("原文：\n{}\n\n指令：{}", target_text, prompt) }
+        ]
+    });
+
+    let resp = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&cfg.key)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("请求 AI 接口失败：{}", e))?;
+
+    let status = resp.status();
+    let raw = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!(
+            "AI 接口返回 {}：{}",
+            status.as_u16(),
+            truncate(&raw, 200)
+        ));
+    }
+
+    let v: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("接口返回的不是 JSON：{}", e))?;
+    let content = v["choices"][0]["message"]["content"]
+        .as_str()
+        .ok_or("接口返回里没有 choices[0].message.content，可能不是 OpenAI 兼容格式")?;
+
+    extract_reply(content)
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(build_state())
@@ -219,7 +392,11 @@ fn main() {
             set_token,
             clear_token,
             apply_intents,
-            reset_demo
+            reset_demo,
+            ai_state,
+            set_ai_config,
+            clear_ai_config,
+            ai_propose
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");

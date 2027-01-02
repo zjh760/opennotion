@@ -1,6 +1,6 @@
 import demo from '@fixtures/demo.json'
 
-import type { AuthState, Bridge, TokenResult } from './index'
+import type { AiConfigState, AiReply, AuthState, Bridge, TokenResult } from './index'
 import type {
   Block,
   BlockSeed,
@@ -280,5 +280,23 @@ export class MockBridge implements Bridge {
     localStorage.removeItem(STORAGE_KEY)
     this.store = seedStore()
     this.persist()
+  }
+
+  // 浏览器里没有 Rust 宿主，也就没有放密钥的地方。
+  // 永远返回「未配置」，AI 自动退回本地规则引擎。
+  async aiState(): Promise<AiConfigState> {
+    return { configured: false, baseUrl: '', model: '' }
+  }
+
+  async setAiConfig(): Promise<AiConfigState> {
+    throw new Error('浏览器预览模式无法保存 AI 密钥，请在桌面客户端里配置')
+  }
+
+  async clearAiConfig(): Promise<AiConfigState> {
+    return { configured: false, baseUrl: '', model: '' }
+  }
+
+  async aiPropose(): Promise<AiReply> {
+    throw new Error('浏览器预览模式无法调用 AI 接口')
   }
 }

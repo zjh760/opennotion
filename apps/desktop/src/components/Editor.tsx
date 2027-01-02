@@ -2,11 +2,13 @@ import { BlockNoteView } from '@blocknote/mantine'
 import { useCreateBlockNote } from '@blocknote/react'
 import { useEffect, useRef } from 'react'
 
-import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
 
 import { diffToIntents, fromNoteBlocks, toNoteBlocks } from '../lib/blocknote-map'
 import type { Block, Intent, PageMeta } from '../types'
+
+/** 编辑停止多久之后把差异编译成意图发出去 */
+const COMMIT_DELAY = 700
 
 interface Props {
   page: PageMeta
@@ -17,9 +19,6 @@ interface Props {
   onRename: (title: string) => void
   onCursor: (blockId: string, text: string) => void
 }
-
-/** 编辑停止多久之后把差异编译成意图发出去 */
-const COMMIT_DELAY = 700
 
 export default function Editor({
   page,
@@ -86,11 +85,14 @@ export default function Editor({
   }
 
   return (
-    <div className="main">
-      <div className="doc">
+    <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background">
+      <div className="animate-rise mx-auto flex w-full max-w-3xl flex-col gap-5 px-10 pt-12 pb-28">
         <TitleEditor page={page} onRename={onRename} />
-        <div className="doc-meta">
-          <span className="badge">Notion 块</span>
+
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="rounded border border-border bg-card px-1.5 py-0.5">
+            Notion 块
+          </span>
           <span>·</span>
           <span>编辑会先算成意图，再攒批写回</span>
         </div>
@@ -104,10 +106,17 @@ export default function Editor({
           />
         </div>
 
-        <div className="hint">
-          输入 <span className="kbd">/</span> 唤出块类型菜单，<span className="kbd">#</span>{' '}
-          后空格变标题，拖动左侧手柄可排序。
-        </div>
+        <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          输入
+          <kbd className="rounded border border-border bg-card px-1 font-mono text-[10px]">
+            /
+          </kbd>
+          唤出块类型菜单，
+          <kbd className="rounded border border-border bg-card px-1 font-mono text-[10px]">
+            #
+          </kbd>
+          后加空格变标题，拖动左侧手柄可排序。
+        </p>
       </div>
     </div>
   )
@@ -134,7 +143,7 @@ function TitleEditor({ page, onRename }: { page: PageMeta; onRename: (t: string)
   return (
     <div
       ref={ref}
-      className="doc-title"
+      className="font-heading text-3xl leading-tight font-semibold tracking-tight text-foreground outline-none"
       contentEditable
       suppressContentEditableWarning
       spellCheck={false}

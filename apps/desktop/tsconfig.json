@@ -15,7 +15,8 @@
     "noUnusedLocals": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@fixtures/*": ["./../../fixtures/*"]
+      "@fixtures/*": ["./../../fixtures/*"],
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src", "vite.config.ts"]

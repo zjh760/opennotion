@@ -1,3 +1,12 @@
+import { FileText, PanelLeft, Plug, Sparkles } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import type { AuthState } from '../bridge'
 import type { PageMeta } from '../types'
 
@@ -32,65 +41,108 @@ export default function TopBar({
   onOpenSettings,
 }: Props) {
   const connected = auth?.configured ?? false
+  const state = pending > 0 ? 'pending' : recent > 0 ? 'done' : 'idle'
+  const label =
+    pending > 0
+      ? `${pending} 项待同步`
+      : recent > 0
+        ? `已写入 ${recent} 项`
+        : '已同步'
 
   return (
-    <header className="topbar">
-      <div className="topbar-left">
-        <button
-          className={`iconbtn ${sidebarOpen ? 'on' : ''}`}
-          onClick={onToggleSidebar}
-          title="切换侧栏"
-        >
-          ☰
-        </button>
-        <div className="crumb">
-          <span>{page?.icon ?? '📄'}</span>
-          <span className="crumb-title">{page?.title ?? '未选择页面'}</span>
+    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-3 backdrop-blur-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-pressed={sidebarOpen}
+                onClick={onToggleSidebar}
+              />
+            }
+          >
+            <PanelLeft />
+          </TooltipTrigger>
+          <TooltipContent>切换侧栏</TooltipContent>
+        </Tooltip>
+
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          {page?.icon ? (
+            <span className="shrink-0">{page.icon}</span>
+          ) : (
+            <FileText className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate font-medium text-foreground">
+            {page?.title || '未选择页面'}
+          </span>
         </div>
       </div>
 
-      <div className="topbar-right">
-        <button
-          className={`iconbtn ${connected ? 'on' : ''}`}
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant={connected ? 'ghost' : 'outline'}
+          size="sm"
           onClick={onOpenSettings}
-          title={connected ? `已连接 ${auth?.workspace ?? ''}` : '连接 Notion'}
+          className="gap-1.5"
         >
-          {connected ? `● ${auth?.workspace ?? '已连接'}` : '连接 Notion'}
-        </button>
+          {connected ? (
+            <span className="size-1.5 rounded-full bg-sage" />
+          ) : (
+            <Plug data-icon="inline-start" />
+          )}
+          {connected ? auth?.workspace || '已连接' : '连接 Notion'}
+        </Button>
 
         <span
-          className="sync"
-          data-state={pending > 0 ? 'pending' : recent > 0 ? 'done' : 'idle'}
+          data-state={state}
           title="待提交的意图数量"
+          className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors data-[state=done]:border-primary/40 data-[state=done]:text-foreground"
         >
-          <span className={`sync-dot ${pending > 0 ? 'pending' : ''}`} />
-          {pending > 0
-            ? `${pending} 项待同步`
-            : recent > 0
-              ? `已写入 ${recent} 项`
-              : '已同步'}
+          <span
+            className={`size-1.5 rounded-full ${
+              state === 'pending'
+                ? 'animate-breathe bg-primary'
+                : state === 'done'
+                  ? 'bg-primary'
+                  : 'bg-sage'
+            }`}
+          />
+          {label}
         </span>
 
-        <div className="modeswitch">
-          <button
-            className={mode === 'classic' ? 'on' : ''}
-            onClick={() => onMode('classic')}
-          >
-            经典
-          </button>
-          <button className={mode === 'ai' ? 'on' : ''} onClick={() => onMode('ai')}>
-            AI
-          </button>
-        </div>
+        <ToggleGroup
+          value={[mode]}
+          onValueChange={(v: string[]) => {
+            const next = v[0]
+            if (next) onMode(next as Mode)
+          }}
+          variant="outline"
+          size="sm"
+          spacing={0}
+          aria-label="界面模式"
+        >
+          <ToggleGroupItem value="classic">经典</ToggleGroupItem>
+          <ToggleGroupItem value="ai">AI</ToggleGroupItem>
+        </ToggleGroup>
 
         {mode === 'classic' && (
-          <button
-            className={`iconbtn ${aiOpen ? 'on' : ''}`}
-            onClick={onToggleAi}
-            title="AI 面板"
-          >
-            ✦ AI
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-pressed={aiOpen}
+                  onClick={onToggleAi}
+                />
+              }
+            >
+              <Sparkles />
+            </TooltipTrigger>
+            <TooltipContent>AI 面板</TooltipContent>
+          </Tooltip>
         )}
       </div>
     </header>

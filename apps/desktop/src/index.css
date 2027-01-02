@@ -79,15 +79,15 @@
     --secondary: #e8e6dc;
     --secondary-foreground: #141413;
 
-    --muted: #f1efe7;
+    --muted: #f3f2ec;
     --muted-foreground: #6f6d66;
 
-    --accent: #f1efe7;
+    --accent: #f3f2ec;
     --accent-foreground: #141413;
 
     --destructive: #c0432f;
 
-    --border: #e8e6dc;
+    --border: #e9e8e1;
     --input: #e2e0d6;
     --ring: #d97757;
 
@@ -99,7 +99,7 @@
 
     --radius: 0.5rem;
 
-    --sidebar: #f4f2ec;
+    --sidebar: #f7f6f2;
     --sidebar-foreground: #141413;
     --sidebar-primary: #141413;
     --sidebar-primary-foreground: #faf9f5;

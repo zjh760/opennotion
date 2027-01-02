@@ -89,14 +89,6 @@ export default function Editor({
       <div className="animate-rise mx-auto flex w-full max-w-3xl flex-col gap-5 px-10 pt-12 pb-28">
         <TitleEditor page={page} onRename={onRename} />
 
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="rounded border border-border bg-card px-1.5 py-0.5">
-            Notion 块
-          </span>
-          <span>·</span>
-          <span>编辑会先算成意图，再攒批写回</span>
-        </div>
-
         <div className="bn-host">
           <BlockNoteView
             editor={editor}

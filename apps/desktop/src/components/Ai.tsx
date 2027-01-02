@@ -146,7 +146,6 @@ export function AiPanel({
   messages,
   busy,
   targetLabel,
-  engine,
   onSend,
   onApply,
   onDismiss,
@@ -170,15 +169,10 @@ export function AiPanel({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="rounded-md border border-border/70 bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          {engine}。它走的是和正式链路一样的路：产出意图 → 预览 → 你确认 → 写入。
-        </div>
-        <div className="rounded-md border border-border/70 bg-card px-3 py-2 text-xs text-muted-foreground">
-          当前作用块：
-          <span className="text-foreground">
-            {targetLabel ?? '未选中（点到某个块上）'}
-          </span>
-        </div>
+        <p className="truncate text-xs text-muted-foreground">
+          作用块：
+          <span className="text-foreground">{targetLabel ?? '未选中'}</span>
+        </p>
         <Thread messages={messages} onApply={onApply} onDismiss={onDismiss} />
       </div>
 

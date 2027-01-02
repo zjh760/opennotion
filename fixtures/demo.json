@@ -9,11 +9,6 @@
       },
       "blocks": [
         {
-          "id": "b_welcome_h1",
-          "kind": { "type": "heading_1" },
-          "text": { "spans": [{ "text": "开始使用" }] }
-        },
-        {
           "id": "b_welcome_p1",
           "kind": { "type": "paragraph" },
           "text": {

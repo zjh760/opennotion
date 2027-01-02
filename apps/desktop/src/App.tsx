@@ -10,6 +10,7 @@ import { createBridge, type AiConfigState, type AuthState } from './bridge'
 import { AiChat, AiPanel, type AiMessage } from './components/Ai'
 import CommandPalette from './components/CommandPalette'
 import Editor from './components/Editor'
+import InkField from './components/InkField'
 import Onboarding from './components/Onboarding'
 import Settings from './components/Settings'
 import Sidebar from './components/Sidebar'
@@ -162,19 +163,19 @@ export default function App() {
         setPageId(ps[0]?.id ?? null)
         setPage(null)
         setBlocks([])
-        // 把「连上了但读不到页面」直接说清楚，这是最容易卡住人的一步
-        return ps.length === 0
-          ? {
-              ...result,
-              message:
-                '已通过认证，但检索到 0 个页面。这说明集成还没有被连接到任何页面：去 Notion 打开页面 → 右上角 ··· → 连接，选中你的集成后再点一次「验证并连接」。',
-            }
-          : { ...result, message: `已连接，读到 ${ps.length} 个页面。` }
+        // 「连上了但读不到页面」由设置页的专门提示负责，这里只给一句结果
+        return {
+          ...result,
+          message:
+            ps.length === 0
+              ? '已连接，但检索到 0 个页面'
+              : `已连接 · ${ps.length} 个页面`,
+        }
       } catch (e) {
         return {
           ...result,
           ok: false,
-          message: `认证通过，但读取页面列表失败：${
+          message: `读取页面列表失败：${
             e instanceof Error ? e.message : String(e)
           }`,
         }
@@ -182,6 +183,13 @@ export default function App() {
     },
     [bridge],
   )
+
+  const recheck = useCallback(async () => {
+    const ps = await bridge.listPages()
+    setPages(ps)
+    setPageId(ps[0]?.id ?? null)
+    return ps.length
+  }, [bridge])
 
   const clearToken = useCallback(async () => {
     const result = await bridge.clearToken()
@@ -389,9 +397,11 @@ export default function App() {
           <Settings
             auth={auth}
             ai={aiConfig}
+            pageCount={pages.length}
             onClose={() => setSettingsOpen(false)}
             onSubmit={setToken}
             onClear={clearToken}
+            onRecheck={recheck}
             onSaveAi={async (baseUrl, model, key) => {
               const state = await bridge.setAiConfig(baseUrl, model, key)
               setAiConfig(state)
@@ -445,8 +455,12 @@ function EmptyState({
 }) {
   const connected = auth?.configured
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      <div className="animate-rise mx-auto flex w-full max-w-xl flex-col gap-5 px-10 pt-24">
+    <div className="relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background">
+      <InkField
+        seed={404}
+        className="pointer-events-none absolute inset-0 size-full opacity-35"
+      />
+      <div className="animate-rise relative mx-auto flex w-full max-w-xl flex-col gap-5 px-10 pt-24">
         <span className="flex size-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
           {connected ? <FileText className="size-5" /> : <Plug className="size-5" />}
         </span>

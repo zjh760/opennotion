@@ -80,25 +80,25 @@ export default function TopBar({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Button
-          variant={connected ? 'ghost' : 'outline'}
+          variant="ghost"
           size="sm"
           onClick={onOpenSettings}
-          className="gap-1.5"
+          className="gap-1.5 text-muted-foreground"
         >
           {connected ? (
             <span className="size-1.5 rounded-full bg-sage" />
           ) : (
             <Plug data-icon="inline-start" />
           )}
-          {connected ? auth?.workspace || '已连接' : '连接 Notion'}
+          {connected ? '已连接' : '连接 Notion'}
         </Button>
 
         <span
           data-state={state}
           title="待提交的意图数量"
-          className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors data-[state=done]:border-primary/40 data-[state=done]:text-foreground"
+          className="flex items-center gap-1.5 px-1.5 text-xs text-muted-foreground transition-colors data-[state=done]:text-foreground"
         >
           <span
             className={`size-1.5 rounded-full ${

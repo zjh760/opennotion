@@ -1,46 +1,99 @@
 import { useState } from 'react'
-import { KeyRound, Plug, Sparkles } from 'lucide-react'
+import { Info, KeyRound, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Separator } from '@/components/ui/separator'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { AiConfigState, AuthState, TokenResult } from '../bridge'
 
 interface Props {
   auth: AuthState
   ai: AiConfigState | null
+  pageCount: number
   onClose: () => void
   onSubmit: (token: string) => Promise<TokenResult>
   onClear: () => Promise<TokenResult>
+  onRecheck: () => Promise<number>
   onSaveAi: (baseUrl: string, model: string, key: string) => Promise<AiConfigState>
   onClearAi: () => Promise<AiConfigState>
+}
+
+/** 需要时才展开的说明，避免把弹窗塞满字 */
+function InfoDot({ children }: { children: React.ReactNode }) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label="查看说明"
+            className="text-muted-foreground/70 transition-colors hover:text-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverContent className="w-80 text-xs leading-relaxed">
+        {children}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string
+  hint?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {label}
+        {hint}
+      </span>
+      {children}
+    </label>
+  )
 }
 
 export default function Settings({
   auth,
   ai,
+  pageCount,
   onClose,
   onSubmit,
   onClear,
+  onRecheck,
   onSaveAi,
   onClearAi,
 }: Props) {
+  const [tab, setTab] = useState('notion')
+
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<TokenResult | null>(null)
+  const [checking, setChecking] = useState(false)
 
   const [aiBase, setAiBase] = useState(ai?.baseUrl || 'https://api.openai.com/v1')
   const [aiModel, setAiModel] = useState(ai?.model || '')
   const [aiKey, setAiKey] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
-  const [aiResult, setAiResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [aiNote, setAiNote] = useState<string | null>(null)
 
   const submit = async () => {
     const value = token.trim()
@@ -57,15 +110,22 @@ export default function Settings({
     setBusy(false)
   }
 
+  const recheck = async () => {
+    setChecking(true)
+    const n = await onRecheck()
+    setResult({ ok: true, message: n > 0 ? `现在能读到 ${n} 个页面` : '还是 0 个页面' })
+    setChecking(false)
+  }
+
   const saveAi = async () => {
     if (aiBusy) return
     setAiBusy(true)
     try {
       await onSaveAi(aiBase.trim(), aiModel.trim(), aiKey.trim())
       setAiKey('')
-      setAiResult({ ok: true, message: `已保存，之后 AI 会调用 ${aiModel.trim()}` })
+      setAiNote(`已保存 · ${aiModel.trim()}`)
     } catch (e) {
-      setAiResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+      setAiNote(e instanceof Error ? e.message : String(e))
     }
     setAiBusy(false)
   }
@@ -74,9 +134,11 @@ export default function Settings({
     setAiBusy(true)
     await onClearAi()
     setAiKey('')
-    setAiResult({ ok: true, message: '已清除，AI 回到内置规则引擎' })
+    setAiNote('已清除，回到内置规则引擎')
     setAiBusy(false)
   }
+
+  const noPages = auth.configured && pageCount === 0
 
   return (
     <Dialog
@@ -85,178 +147,202 @@ export default function Settings({
         if (!next) onClose()
       }}
     >
-      <DialogContent className="max-h-[86vh] gap-0 overflow-hidden p-0 sm:max-w-xl">
-        <DialogHeader className="border-b border-border px-5 py-4">
-          <DialogTitle className="flex items-center gap-2">
-            设置
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-normal ${
-                auth.configured
-                  ? 'bg-sage/15 text-sage'
-                  : 'bg-muted text-muted-foreground'
-              }`}
-            >
-              {auth.configured ? `已连接 · ${auth.workspace ?? ''}` : '本地演示数据'}
-            </span>
-          </DialogTitle>
-          <DialogDescription>
-            凭证只写入系统钥匙串，前端代码拿不到它们。
-          </DialogDescription>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
+        <DialogHeader className="px-5 pt-4 pb-0">
+          <DialogTitle>设置</DialogTitle>
         </DialogHeader>
 
-        <div className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto px-5 py-4">
-          {/* ---------- Notion ---------- */}
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Plug className="size-4 text-primary" />
-            Notion 连接
-          </h3>
-
-          <ol className="flex list-decimal flex-col gap-1.5 pl-4 text-sm leading-relaxed text-muted-foreground">
-            <li>
-              打开 <code className="font-mono text-xs">notion.so/my-integrations</code>
-              ，新建集成，capabilities 勾上 Read / Update / Insert content。
-            </li>
-            <li>复制它的 Internal Integration Secret。</li>
-            <li>
-              回到 Notion 打开要用的页面 → 右上角 <code className="font-mono text-xs">···</code> →{' '}
-              <b className="text-foreground">连接</b> → 选中这个集成。
-              <span className="mt-1 block text-xs text-primary">
-                这一步不能跳过。集成默认看不到任何页面，粘了 token 也是空列表。
-              </span>
-            </li>
-          </ol>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Integration Token
-            </span>
-            <Input
-              type="password"
-              value={token}
-              placeholder="secret_…"
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(e) => setToken(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  void submit()
-                }
-              }}
-            />
-          </label>
-
-          {result && (
-            <p
-              className={`rounded-md border px-3 py-2 text-sm leading-relaxed ${
-                result.ok
-                  ? 'border-sage/30 bg-sage/8 text-foreground'
-                  : 'border-destructive/30 bg-destructive/8 text-destructive'
-              }`}
-            >
-              {result.message}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={submit} disabled={busy || !token.trim()}>
-              {busy ? '验证中…' : '验证并连接'}
-            </Button>
-            {auth.configured && (
-              <Button variant="outline" onClick={clear} disabled={busy}>
-                断开，切回演示数据
-              </Button>
-            )}
+        <Tabs value={tab} onValueChange={setTab} className="flex flex-col">
+          <div className="px-5 pt-3">
+            <TabsList variant="line">
+              <TabsTrigger value="notion">Notion</TabsTrigger>
+              <TabsTrigger value="ai">AI</TabsTrigger>
+            </TabsList>
           </div>
 
-          <Separator className="my-1" />
+          {/* ---------- Notion ---------- */}
+          <TabsContent value="notion" className="flex flex-col gap-4 px-5 pt-4 pb-5">
+            <div className="flex items-center gap-2 text-sm">
+              <span
+                className={`size-1.5 rounded-full ${
+                  auth.configured ? 'bg-sage' : 'bg-muted-foreground/40'
+                }`}
+              />
+              <span className="text-foreground">
+                {auth.configured
+                  ? auth.workspace || '已连接'
+                  : '未连接 · 正在用演示数据'}
+              </span>
+            </div>
 
-          {/* ---------- AI ---------- */}
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Sparkles className="size-4 text-primary" />
-            AI 接口
-          </h3>
+            {noPages && (
+              <div className="flex flex-col gap-2 rounded-lg bg-muted/60 px-3 py-2.5">
+                <span className="text-sm text-foreground">
+                  集成还没被连接到任何页面
+                </span>
+                <span className="text-xs leading-relaxed text-muted-foreground">
+                  在 Notion 打开要用的页面 → 右上角 <code className="font-mono">···</code> → 连接 → 选中你的集成。
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={recheck} disabled={checking}>
+                    <RefreshCw data-icon="inline-start" />
+                    {checking ? '检测中…' : '重新检测'}
+                  </Button>
+                  <a
+                    href="https://www.notion.so/my-integrations"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
+                  >
+                    打开集成后台
+                  </a>
+                </div>
+              </div>
+            )}
 
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            按 OpenAI 兼容格式填。云端可以是 OpenAI、DeepSeek、Moonshot，
-            本地可以是 Ollama、LM Studio。不填也能用，AI 会退回内置规则引擎，
-            只认改短、扩写、删除三件事。
-          </p>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              接口地址（Base URL）
-            </span>
-            <Input
-              value={aiBase}
-              placeholder="https://api.openai.com/v1"
-              spellCheck={false}
-              onChange={(e) => setAiBase(e.target.value)}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              模型名
-            </span>
-            <Input
-              value={aiModel}
-              placeholder="gpt-4o-mini / deepseek-chat / qwen2.5"
-              spellCheck={false}
-              onChange={(e) => setAiModel(e.target.value)}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <KeyRound className="size-3" />
-              API 密钥
-            </span>
-            <Input
-              type="password"
-              value={aiKey}
-              placeholder={ai?.configured ? '已保存，留空则不修改' : 'sk-…'}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(e) => setAiKey(e.target.value)}
-            />
-          </label>
-
-          {aiResult && (
-            <p
-              className={`rounded-md border px-3 py-2 text-sm leading-relaxed ${
-                aiResult.ok
-                  ? 'border-sage/30 bg-sage/8 text-foreground'
-                  : 'border-destructive/30 bg-destructive/8 text-destructive'
-              }`}
-            >
-              {aiResult.message}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              onClick={saveAi}
-              disabled={
-                aiBusy ||
-                !aiBase.trim() ||
-                !aiModel.trim() ||
-                (!aiKey.trim() && !ai?.configured)
+            <Field
+              label="Integration Token"
+              hint={
+                <InfoDot>
+                  <ol className="flex list-decimal flex-col gap-1.5 pl-4">
+                    <li>
+                      打开 <span className="font-mono">notion.so/my-integrations</span>{' '}
+                      新建集成，勾选 Read / Update / Insert content
+                    </li>
+                    <li>复制它的 Internal Integration Secret</li>
+                    <li>
+                      在要用的页面右上角 <span className="font-mono">···</span> → 连接 → 选中它
+                    </li>
+                  </ol>
+                  <p className="mt-2 text-muted-foreground">
+                    第三步不能省：集成默认看不到任何页面。
+                  </p>
+                </InfoDot>
               }
             >
-              {aiBusy ? '保存中…' : '保存 AI 配置'}
-            </Button>
-            {ai?.configured && (
-              <Button variant="outline" onClick={clearAi} disabled={aiBusy}>
-                清除 AI 配置
-              </Button>
-            )}
-          </div>
+              <Input
+                type="password"
+                value={token}
+                placeholder="secret_…"
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void submit()
+                  }
+                }}
+              />
+            </Field>
 
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            模型只输出「改成什么」，落到哪个块、什么时候写入，仍由你点「应用」决定。
-          </p>
-        </div>
+            {result && (
+              <p
+                className={`text-xs leading-relaxed ${
+                  result.ok ? 'text-muted-foreground' : 'text-destructive'
+                }`}
+              >
+                {result.message}
+              </p>
+            )}
+
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={submit} disabled={busy || !token.trim()}>
+                {busy ? '验证中…' : auth.configured ? '换一条 token' : '连接'}
+              </Button>
+              {auth.configured && (
+                <Button size="sm" variant="ghost" onClick={clear} disabled={busy}>
+                  断开
+                </Button>
+              )}
+            </div>
+          </TabsContent>
+
+          {/* ---------- AI ---------- */}
+          <TabsContent value="ai" className="flex flex-col gap-4 px-5 pt-4 pb-5">
+            <div className="flex items-center gap-2 text-sm">
+              <span
+                className={`size-1.5 rounded-full ${
+                  ai?.configured ? 'bg-sage' : 'bg-muted-foreground/40'
+                }`}
+              />
+              <span className="text-foreground">
+                {ai?.configured ? ai.model : '未配置 · 使用内置规则引擎'}
+              </span>
+            </div>
+
+            <Field
+              label="接口地址"
+              hint={
+                <InfoDot>
+                  <p>
+                    按 OpenAI 兼容格式填。OpenAI、DeepSeek、Moonshot、Ollama、LM Studio
+                    都可以用。
+                  </p>
+                  <p className="mt-2 text-muted-foreground">
+                    不填也能用，AI 会退回内置规则引擎，只认改短、扩写、删除。
+                  </p>
+                </InfoDot>
+              }
+            >
+              <Input
+                value={aiBase}
+                placeholder="https://api.openai.com/v1"
+                spellCheck={false}
+                onChange={(e) => setAiBase(e.target.value)}
+              />
+            </Field>
+
+            <Field label="模型">
+              <Input
+                value={aiModel}
+                placeholder="gpt-4o-mini / deepseek-chat"
+                spellCheck={false}
+                onChange={(e) => setAiModel(e.target.value)}
+              />
+            </Field>
+
+            <Field label="API 密钥">
+              <Input
+                type="password"
+                value={aiKey}
+                placeholder={ai?.configured ? '已保存，留空不改' : 'sk-…'}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setAiKey(e.target.value)}
+              />
+            </Field>
+
+            {aiNote && (
+              <p className="text-xs leading-relaxed text-muted-foreground">{aiNote}</p>
+            )}
+
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                onClick={saveAi}
+                disabled={
+                  aiBusy ||
+                  !aiBase.trim() ||
+                  !aiModel.trim() ||
+                  (!aiKey.trim() && !ai?.configured)
+                }
+              >
+                {aiBusy ? '保存中…' : '保存'}
+              </Button>
+              {ai?.configured && (
+                <Button size="sm" variant="ghost" onClick={clearAi} disabled={aiBusy}>
+                  清除
+                </Button>
+              )}
+            </div>
+
+            <p className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
+              <KeyRound className="mt-0.5 size-3 shrink-0" />
+              密钥只进系统钥匙串。模型只产出提案，落到哪个块由你点「应用」决定。
+            </p>
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   )
